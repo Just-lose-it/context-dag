@@ -154,7 +154,8 @@ def main():
                 handle.write(json.dumps(row, ensure_ascii=False) + "\n")
                 handle.flush()
                 print(batch, policy, sum(t["correct"] for t in row["tasks"]),
-                      row.get("tokens", sum(t["tokens"] for t in row["tasks"])), flush=True)
+                      row["tokens"] if "tokens" in row else sum(t["tokens"] for t in row["tasks"]),
+                      flush=True)
                 if any("HTTP Error 402" in str(task.get("error", "")) for task in row["tasks"]):
                     return
 

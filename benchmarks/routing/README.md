@@ -37,3 +37,18 @@ Aggregate with `python benchmarks/routing/summarize_live.py`. There are 24 disti
 | `store` + read | 12 | 1 | 11,232 | 11,454 | 12.68 s | 3 |
 
 Targeted handoff and shared read both reduced measured prompt tokens by **80.7%** versus broadcast while retaining all task material for the one consumer that needed the report. Their prompt-token totals match exactly. The one-answer score difference between targeted and store occurred on a shared task whose prompt was identical under both policies; repeated `temperature=0` calls can still return different answers. This sample is too small to establish an accuracy or latency difference. Since the reader was known in advance and the store was local memory, targeted handoff used the same model context with no read action. The experiment supports eliminating irrelevant broadcast, while leaving the harder research question—predicting readers when need is uncertain—open.
+
+## Non-oracle on-demand read experiment
+
+`selection_on_demand.json` freezes ten new eight-consumer batches: two diagnostics and eight held-out evaluation batches. Each batch contains one four-hop shared-report question and seven local first-step questions. Every consumer gets a local paragraph; the shared question gets a non-supporting paragraph. The actual shared reader is shuffled among the eight positions. The on-demand policy sees only its question, local paragraph, and shared report titles before deciding whether to read the full report. Four conditions receive the same task contents: broadcast to all consumers, oracle targeted push to the known reader (cost lower bound), non-oracle shared-store read on demand, and one monolithic model call answering all eight tasks with the shared report supplied once. All use `deepseek-flash`; decision and answer calls count in on-demand cost.
+
+| Policy | Correct / 64 | Shared correct / 8 | Local correct / 56 | Calls | Total tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Broadcast | 34 | 5 | 29 | 64 | 161,721 |
+| Oracle targeted push | 36 | 5 | 31 | 64 | 31,498 |
+| Non-oracle on-demand read | 36 | 5 | 31 | 128 | 54,593 |
+| Monolithic eight-task answer | **45** | 4 | **41** | **8** | **28,737** |
+
+On-demand read decisions were correct on all 64 held-out tasks: all eight shared readers read, and all 56 local readers skipped the report. It matched oracle targeted answers exactly and used 66.2% fewer total tokens than broadcast, but decision calls raised its cost 73.3% above the oracle. The monolithic call is the stronger baseline when all eight tasks can be batched at once: it answered nine more tasks correctly than on-demand and used 47.4% fewer tokens. Paired on-demand versus monolith outcomes were two wins and eleven losses. Thus the non-oracle routing mechanism works, but this task setting does **not** establish a system-level advantage over a strong single context. Sequential scheduler timing cannot establish a streaming or parallel-latency claim. The local first-step tasks use benchmark decomposition and one support paragraph to construct the input; this is a controlled workload, not a natural task-arrival distribution.
+
+Reproduce the summary with `python benchmarks/routing/summarize_on_demand.py`. Question text, answers, predictions, and per-task traces stay in Git-ignored result files.
