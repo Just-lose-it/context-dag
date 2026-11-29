@@ -109,3 +109,20 @@ The initial root decision prompt chose `spawn=false` on all four diagnostic item
 The root chose `spawn=true` on **all 12 held-out questions**, including every chain proxy. Thus the policy effectively behaved like always-spawn plus one decision call; output differences between those arms do not demonstrate adaptive routing. It did not improve joint exact match, and it cost more tokens than the fixed DAG in both groups. The one branch fixed error was a token-budget overrun. The decision prompt's reversal from all-false to all-true on diagnostics shows that question-and-title-only classification is prompt-sensitive. The current evidence does not support root-level spawn choice as a successful controller; future work should test a decision after a bounded initial evidence read and compare it with a same-budget single-context continuation.
 
 Run `python benchmarks/musique/summarize_root_choice.py` to reproduce these numeric summaries without exposing question or answer text.
+
+### Scale-up: 20 new questions per group
+
+`selection_root_choice_scale.json` froze 20 additional, previously unused questions per group before model calls. The model, second-version root decision prompt, 24,000-token per-question cap, scoring, and three policies were unchanged. The 20 chain questions have no repeated component question IDs. Only 11 branch questions could be selected without repeated components; the remaining 9 were filled in hash order. Those branch questions are correlated, so 20 rows are not 20 fully independent examples.
+
+| Group (20 each) | Policy | Answer EM | Support EM | Joint EM | Errors | Calls | Observed tokens |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Chain proxy | Single | 10 | 4 | **3** | 0 | 20 | 51,390 |
+| Chain proxy | Always spawn fixed DAG | 7 | 4 | 2 | 1 | 158 | 143,103 |
+| Chain proxy | Root choice | 7 | 1 | 1 | 0 | 182 | 156,606 |
+| Branch proxy | Single | 4 | 4 | **1** | 0 | 20 | 56,261 |
+| Branch proxy | Always spawn fixed DAG | 7 | 1 | **1** | 0 | 195 | 219,643 |
+| Branch proxy | Root choice | 6 | 2 | 0 | 0 | 206 | 212,943 |
+
+The root chose spawn on 19/20 chain and 19/20 branch questions. It made no distinction between the two groups. On joint correctness relative to the single context, root choice had zero paired wins and two losses in chain, and zero wins and one loss in branch. Fixed DAG had zero wins and one loss in chain, and one win and one loss in branch. In the 11 component-distinct branch questions, joint correctness was single 1, fixed 1, root choice 0. The root decision therefore remains ineffective at this larger pilot scale; answer EM differences in branch questions do not survive the strict support-set requirement. The root-choice strategy used roughly three to four times the single-context token total. This is a negative result for the tested question/title-only policy, not a general impossibility result for adaptive DAGs.
+
+Reproduce numeric summaries with `python benchmarks/musique/summarize_root_choice.py --scale`. Individual questions, answers, and traces remain in Git-ignored results files.
