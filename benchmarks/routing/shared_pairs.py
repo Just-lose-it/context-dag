@@ -38,6 +38,10 @@ def correct(answer, task):
 def grouping(policy):
     if policy == "monolith_8":
         return [list(range(8))]
+    if policy == "monolith_grouped_order":
+        return [[0, 4, 1, 5, 2, 6, 3, 7]]
+    if policy == "monolith_first_then_full":
+        return [[4, 0, 5, 1, 6, 2, 7, 3]]
     if policy == "shared_pairs":
         return [[i, i + 4] for i in range(4)]
     if policy == "crossed_pairs":
@@ -108,16 +112,19 @@ def run(items, policy):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--split", choices=("diagnostic", "evaluation"), required=True)
-    parser.add_argument("--policies", nargs="+", choices=("monolith_8", "crossed_pairs",
+    parser.add_argument("--selection", type=Path, default=HERE / "selection_shared_pairs.json")
+    parser.add_argument("--policies", nargs="+", choices=("monolith_8", "monolith_grouped_order",
+                        "monolith_first_then_full", "crossed_pairs",
                         "shared_pairs", "isolated_8"),
                         default=("monolith_8", "crossed_pairs", "shared_pairs", "isolated_8"))
     args = parser.parse_args()
-    selection = json.loads((HERE / "selection_shared_pairs.json").read_text(encoding="utf-8"))
+    selection = json.loads(args.selection.read_text(encoding="utf-8"))
     lookup = {item["id"]: item for line in (HERE.parent / "musique/data/musique_ans_v1.0_dev.jsonl").open(encoding="utf-8")
               if (item := json.loads(line))["id"] in selection["ids"]}
     first = 0 if args.split == "diagnostic" else selection["diagnostic_batches"]
     last = selection["diagnostic_batches"] if args.split == "diagnostic" else len(selection["ids"]) // 4
-    output = HERE / "results" / f"shared_pairs_{args.split}.jsonl"
+    suffix = "" if args.selection.name == "selection_shared_pairs.json" else "_" + args.selection.stem
+    output = HERE / "results" / f"shared_pairs_{args.split}{suffix}.jsonl"
     output.parent.mkdir(exist_ok=True)
     prior = [json.loads(line) for line in output.open(encoding="utf-8")] if output.exists() else []
     done = {(row["batch"], row["policy"]) for row in prior}
