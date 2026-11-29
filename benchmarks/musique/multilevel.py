@@ -40,7 +40,7 @@ def worker_prompt(main_question, lead, titles, *, can_spawn):
             "using exact P-numbered titles and paragraph index 0. Never conclude the whole task.")
 
 
-def dag_policy(question, client, branches, *, nested, telemetry=None):
+def dag_policy(question, client, branches, *, nested, telemetry=None, root_spawn=True):
     title_map = {title: sentences for title, sentences in question["context"]}
     titles = list(title_map)
     dag = DynamicDAG(f"Investigate: {question['question']}")
@@ -63,6 +63,8 @@ def dag_policy(question, client, branches, *, nested, telemetry=None):
     def decide(ctx):
         if ctx.node_id == "root":
             if ctx.observation is None:
+                if not root_spawn:
+                    return Action("conclude", result=json.dumps(single(question, client), ensure_ascii=False))
                 return Action("spawn", children=tuple(
                     (f"lead_{i}", worker_prompt(question["question"], lead, titles, can_spawn=nested))
                     for i, lead in enumerate(branches)))

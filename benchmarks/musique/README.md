@@ -79,3 +79,16 @@ The one nested error was an observed-usage budget overrun, not a payment failure
 | Joint exact match | 0/5 | 2/5 |
 
 Grandchildren read all 18 gold paragraphs reached by the nested policy; 11 of these were not read by their own first-level parent. **None** was new relative to the flat policy's reads. The nested policy therefore redistributed and repeated evidence work rather than discovering a required document missed by flat DAG. More complete final citation may reflect separate contexts, repeated sampling, different finalizer inputs, or model variability; this audit cannot distinguish those causes. Extra or incorrect final citations still count against support exact match. The high token and call costs in the table above remain part of the result.
+
+## Root spawn decision experiment (prepared; model evaluation pending)
+
+`selection_root_choice.json` freezes eight new, previously unused chain-proxy and eight branch-proxy IDs. The first two in each group are diagnostics; the remaining six are held out. `root_choice.py` compares one-call single, always-spawn fixed DAG, and a root-choice DAG. Fixed and root-choice share the same initial two-lead model plan, counted in both arms. The root-choice node sees the question, document titles, and proposed leads, then returns a boolean `spawn` decision. If false, the root reads all paragraphs and concludes; if true, it spawns the same two workers as fixed DAG. All arms use `deepseek-flash`, a 24,000 observed-token cap, and the same 20 paragraphs. This isolates the initial root decision; grandchildren are disabled.
+
+```powershell
+python benchmarks/musique/root_choice.py --group chain_4hop1 --split diagnostic
+python benchmarks/musique/root_choice.py --group branch_4hop3 --split diagnostic
+python benchmarks/musique/root_choice.py --group chain_4hop1 --split evaluation
+python benchmarks/musique/root_choice.py --group branch_4hop3 --split evaluation
+```
+
+The first two diagnostic attempts failed before any model response with `SSL: UNEXPECTED_EOF_WHILE_READING`; they are connection failures, not benchmark results. The runner keeps these IDs retryable. No evaluation questions have been sent to the model. Local tests verify both root actions. Once connectivity returns, record the spawn rate by chain/branch group, joint correctness, errors, calls, and tokens, including the root decision call. A useful root policy must avoid unnecessary spawns on chain questions while retaining or improving correctness on branch questions; a high spawn rate alone is not a benefit.
