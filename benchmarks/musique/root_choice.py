@@ -54,12 +54,16 @@ def main():
     parser.add_argument("--group", choices=("chain_4hop1", "branch_4hop3"), required=True)
     parser.add_argument("--split", choices=("diagnostic", "evaluation"), required=True)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--selection", type=Path, default=HERE / "selection_root_choice.json")
     args = parser.parse_args()
-    all_ids = json.loads((HERE / "selection_root_choice.json").read_text(encoding="utf-8"))["ids"][args.group]
-    ids = all_ids[:2] if args.split == "diagnostic" else all_ids[2:]
+    selection = json.loads(args.selection.read_text(encoding="utf-8"))
+    all_ids = selection["ids"][args.group]
+    diagnostic_count = selection.get("diagnostic_count", 2)
+    ids = all_ids[:diagnostic_count] if args.split == "diagnostic" else all_ids[diagnostic_count:]
     lookup = {item["id"]: item for line in (HERE / "data/musique_ans_v1.0_dev.jsonl").open(encoding="utf-8")
               if (item := json.loads(line))["id"] in ids}
-    output = args.output or HERE / "results" / f"root_choice_{args.group}_{args.split}.jsonl"
+    suffix = "" if args.selection.name == "selection_root_choice.json" else "_scale"
+    output = args.output or HERE / "results" / f"root_choice_{args.group}_{args.split}{suffix}.jsonl"
     output.parent.mkdir(parents=True, exist_ok=True)
     previous = [json.loads(line) for line in output.open(encoding="utf-8")] if output.exists() else []
     done = {row["id"] for row in previous
