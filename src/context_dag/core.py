@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 from typing import Any, Callable, Literal
 
 Route = Literal["push", "store", "both", "hold"]
@@ -55,19 +57,22 @@ class SharedStore:
     def __init__(self) -> None:
         self._items: dict[str, Artifact] = {}
         self.events: list[dict[str, Any]] = []
+        self._lock = Lock()
 
     def write(self, artifact: Artifact) -> None:
-        previous = self._items.get(artifact.key)
-        if previous and artifact.version <= previous.version:
-            raise ValueError(f"version must increase for {artifact.key}")
-        self._items[artifact.key] = artifact
-        self.events.append({"kind": "store", "key": artifact.key, "version": artifact.version})
+        with self._lock:
+            previous = self._items.get(artifact.key)
+            if previous and artifact.version <= previous.version:
+                raise ValueError(f"version must increase for {artifact.key}")
+            self._items[artifact.key] = artifact
+            self.events.append({"kind": "store", "key": artifact.key, "version": artifact.version})
 
     def read(self, key: str, reader: str) -> Artifact | None:
-        item = self._items.get(key)
-        allowed = item is not None and item.verified and (not item.readers or reader in item.readers)
-        self.events.append({"kind": "read", "key": key, "reader": reader, "hit": allowed})
-        return item if allowed else None
+        with self._lock:
+            item = self._items.get(key)
+            allowed = item is not None and item.verified and (not item.readers or reader in item.readers)
+            self.events.append({"kind": "read", "key": key, "reader": reader, "hit": allowed})
+            return item if allowed else None
 
 
 class ContextDAG:
@@ -110,45 +115,63 @@ class ContextDAG:
             raise ValueError("cycle in context DAG")
         return result
 
-    def execute(self, route: Callable[[Artifact, frozenset[str]], Route | RoutingDecision] | None = None) -> RunResult:
+    def execute(self, route: Callable[[Artifact, frozenset[str]], Route | RoutingDecision] | None = None,
+                *, max_workers: int = 1) -> RunResult:
         """Execute nodes once in topological order; node code decides store reads."""
+        if max_workers < 1:
+            raise ValueError("max_workers must be positive")
         route = route or (lambda artifact, successors: "push")
         store = SharedStore()
         inboxes: dict[str, list[Artifact]] = {node: [] for node in self.nodes}
         outputs: dict[str, Any] = {}
         artifacts: list[Artifact] = []
         events = store.events
-        for node_id in self.order():
+        ordered = self.order()
+        levels = {node_id: 0 for node_id in ordered}
+        for source in ordered:
+            for target in self.edges[source]:
+                levels[target] = max(levels[target], levels[source] + 1)
+        waves = ([[node_id] for node_id in ordered] if max_workers == 1 else
+                 [[node_id for node_id in ordered if levels[node_id] == level]
+                  for level in range(max(levels.values(), default=-1) + 1)])
+        def run_one(node_id: str):
             node = self.nodes[node_id]
             context = ExecutionContext(node_id, node.instructions, tuple(inboxes[node_id]), store)
-            output = node.run(context)
-            outputs[node_id] = output
-            produced = output if isinstance(output, Artifact) else ()
-            if isinstance(produced, Artifact):
-                produced = (produced,)
-            if isinstance(output, (list, tuple)) and all(isinstance(x, Artifact) for x in output):
-                produced = output
-            for artifact in produced:
-                if artifact.producer != node_id:
-                    raise ValueError("artifact producer must match running node")
-                choice = route(artifact, frozenset(self.edges[node_id]))
-                action = choice.mode if isinstance(choice, RoutingDecision) else choice
-                if action not in ("push", "store", "both", "hold"):
-                    raise ValueError(f"invalid route: {action}")
-                targets = (choice.targets if isinstance(choice, RoutingDecision) else None)
-                if targets is not None:
-                    if action not in ("push", "both"):
-                        raise ValueError("targets require push or both")
-                    if not targets <= self.edges[node_id]:
-                        raise ValueError("direct targets must be outgoing successors")
-                delivered_to = sorted(self.edges[node_id] if targets is None else targets)
-                artifacts.append(artifact)
-                if action in ("push", "both"):
-                    for target in delivered_to:
-                        inboxes[target].append(artifact)
-                if action in ("store", "both"):
-                    store.write(artifact)
-                events.append({"kind": "route", "key": artifact.key, "source": node_id,
-                               "targets": sorted(self.edges[node_id]), "delivered_to":
-                               delivered_to if action in ("push", "both") else [], "action": action})
+            return node.run(context)
+        for wave in waves:
+            if max_workers == 1:
+                completed = [(node_id, run_one(node_id)) for node_id in wave]
+            else:
+                with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                    completed = list(zip(wave, pool.map(run_one, wave)))
+            for node_id, output in completed:
+                outputs[node_id] = output
+                produced = output if isinstance(output, Artifact) else ()
+                if isinstance(produced, Artifact):
+                    produced = (produced,)
+                if isinstance(output, (list, tuple)) and all(isinstance(x, Artifact) for x in output):
+                    produced = output
+                for artifact in produced:
+                    if artifact.producer != node_id:
+                        raise ValueError("artifact producer must match running node")
+                    choice = route(artifact, frozenset(self.edges[node_id]))
+                    action = choice.mode if isinstance(choice, RoutingDecision) else choice
+                    if action not in ("push", "store", "both", "hold"):
+                        raise ValueError(f"invalid route: {action}")
+                    targets = (choice.targets if isinstance(choice, RoutingDecision) else None)
+                    if targets is not None:
+                        if action not in ("push", "both"):
+                            raise ValueError("targets require push or both")
+                        if not targets <= self.edges[node_id]:
+                            raise ValueError("direct targets must be outgoing successors")
+                    delivered_to = sorted(self.edges[node_id] if targets is None else targets)
+                    artifacts.append(artifact)
+                    if action in ("push", "both"):
+                        for target in delivered_to:
+                            inboxes[target].append(artifact)
+                    if action in ("store", "both"):
+                        store.write(artifact)
+                    events.append({"kind": "route", "key": artifact.key, "source": node_id,
+                                   "targets": sorted(self.edges[node_id]), "delivered_to":
+                                   delivered_to if action in ("push", "both") else [], "action": action})
         return RunResult(outputs, tuple(artifacts), tuple(events))
