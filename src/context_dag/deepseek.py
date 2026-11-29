@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import ssl
+import subprocess
+import urllib.error
 import urllib.request
 
 
@@ -46,8 +49,13 @@ class DeepSeekClient:
             headers={"Authorization": "Bearer " + self.api_key,
                      "Content-Type": "application/json"},
         )
-        with urllib.request.urlopen(request, timeout=self.timeout) as response:
-            data = json.load(response)
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                data = json.load(response)
+        except urllib.error.URLError as exc:
+            if not isinstance(exc.reason, ssl.SSLEOFError) or os.name != "nt":
+                raise
+            data = self._curl_post(body)
         self.usages.append(data.get("usage", {}))
         if self.total_token_budget is not None and sum(
             usage.get("total_tokens", 0) for usage in self.usages
@@ -57,3 +65,24 @@ class DeepSeekClient:
         if not content or not content.strip():
             raise ValueError("DeepSeek returned empty JSON content")
         return content
+
+    def _curl_post(self, body: bytes) -> dict:
+        """Windows TLS fallback; pass credentials via stdin, never command arguments."""
+        config = "\n".join((
+            "silent",
+            "show-error",
+            "request = POST",
+            "url = " + json.dumps(self.base_url + "/chat/completions"),
+            "header = " + json.dumps("Authorization: Bearer " + self.api_key),
+            'header = "Content-Type: application/json"',
+            "data-binary = " + json.dumps(body.decode("utf-8")),
+            'write-out = "\\n%{http_code}"',
+        )) + "\n"
+        completed = subprocess.run(["curl.exe", "--config", "-"], input=config,
+                                   text=True, capture_output=True, timeout=self.timeout)
+        if completed.returncode:
+            raise RuntimeError(f"curl transport failed: {completed.stderr.strip()}")
+        payload, status = completed.stdout.rsplit("\n", 1)
+        if not status.startswith("2"):
+            raise RuntimeError(f"HTTP Error {status}")
+        return json.loads(payload)

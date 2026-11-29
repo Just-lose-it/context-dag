@@ -29,7 +29,7 @@ def evaluate(policy, question, item, branches=None, plan_usage=None):
             spawn = True
             if policy == "root_choice":
                 decision = ask(client,
-                    'Decide whether two investigators should work separately. Spawn only if the two leads can gather distinct necessary evidence independently; otherwise solve in the root context. Return {"spawn":true_or_false}. Do not answer the question.',
+                    'Decide the root action before reading paragraphs. Return {"spawn":true_or_false}. Choose spawn=true when answering requires two distinct upstream facts that the proposed leads can investigate separately, even if those facts will later be combined. Choose spawn=false when the second fact cannot be investigated until the first is known, or one lead duplicates the other. Do not answer the question.',
                     f"Question: {question['question']}\nAvailable titles: "
                     f"{json.dumps([title for title, _ in question['context']], ensure_ascii=False)}\n"
                     f"Proposed leads: {json.dumps(branches, ensure_ascii=False)}")
@@ -53,12 +53,13 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--group", choices=("chain_4hop1", "branch_4hop3"), required=True)
     parser.add_argument("--split", choices=("diagnostic", "evaluation"), required=True)
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     all_ids = json.loads((HERE / "selection_root_choice.json").read_text(encoding="utf-8"))["ids"][args.group]
     ids = all_ids[:2] if args.split == "diagnostic" else all_ids[2:]
     lookup = {item["id"]: item for line in (HERE / "data/musique_ans_v1.0_dev.jsonl").open(encoding="utf-8")
               if (item := json.loads(line))["id"] in ids}
-    output = HERE / "results" / f"root_choice_{args.group}_{args.split}.jsonl"
+    output = args.output or HERE / "results" / f"root_choice_{args.group}_{args.split}.jsonl"
     output.parent.mkdir(parents=True, exist_ok=True)
     previous = [json.loads(line) for line in output.open(encoding="utf-8")] if output.exists() else []
     done = {row["id"] for row in previous

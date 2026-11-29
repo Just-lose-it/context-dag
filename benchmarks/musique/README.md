@@ -91,4 +91,21 @@ python benchmarks/musique/root_choice.py --group chain_4hop1 --split evaluation
 python benchmarks/musique/root_choice.py --group branch_4hop3 --split evaluation
 ```
 
-The first two diagnostic attempts failed before any model response with `SSL: UNEXPECTED_EOF_WHILE_READING`; they are connection failures, not benchmark results. The runner keeps these IDs retryable. No evaluation questions have been sent to the model. Local tests verify both root actions. Once connectivity returns, record the spawn rate by chain/branch group, joint correctness, errors, calls, and tokens, including the root decision call. A useful root policy must avoid unnecessary spawns on chain questions while retaining or improving correctness on branch questions; a high spawn rate alone is not a benefit.
+The first two diagnostic attempts failed before any model response with `SSL: UNEXPECTED_EOF_WHILE_READING`; they were connection failures, not benchmark results. The runner kept those IDs retryable. Local tests verify both root actions. A useful root policy would avoid unnecessary spawns on chain questions while retaining or improving correctness on branch questions; a high spawn rate alone is not a benefit.
+
+### Completed root-decision evaluation
+
+The initial root decision prompt chose `spawn=false` on all four diagnostic items. A revised prompt, which explicitly distinguished independently investigable facts from sequential dependencies, chose `spawn=true` on all four diagnostic items. The second prompt was frozen before the 12 held-out items. A Python TLS handshake issue was resolved with a Windows curl fallback; failed connection attempts produced no model responses and are excluded from scores. The first two diagnostics remained development items.
+
+| Group (6 each) | Policy | Joint EM | Answer EM | Support EM | Errors | Calls | Observed tokens |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Chain proxy | Single | 1 | 4 | 1 | 0 | 6 | 14,707 |
+| Chain proxy | Always spawn fixed DAG | 1 | 3 | 2 | 0 | 50 | 40,779 |
+| Chain proxy | Root choice | 0 | 2 | 1 | 0 | 59 | 45,629 |
+| Branch proxy | Single | 1 | 1 | 1 | 0 | 6 | 16,439 |
+| Branch proxy | Always spawn fixed DAG | 0 | 2 | 0 | 1 | 57 | 59,799 |
+| Branch proxy | Root choice | 0 | 3 | 0 | 0 | 64 | 66,022 |
+
+The root chose `spawn=true` on **all 12 held-out questions**, including every chain proxy. Thus the policy effectively behaved like always-spawn plus one decision call; output differences between those arms do not demonstrate adaptive routing. It did not improve joint exact match, and it cost more tokens than the fixed DAG in both groups. The one branch fixed error was a token-budget overrun. The decision prompt's reversal from all-false to all-true on diagnostics shows that question-and-title-only classification is prompt-sensitive. The current evidence does not support root-level spawn choice as a successful controller; future work should test a decision after a bounded initial evidence read and compare it with a same-budget single-context continuation.
+
+Run `python benchmarks/musique/summarize_root_choice.py` to reproduce these numeric summaries without exposing question or answer text.
