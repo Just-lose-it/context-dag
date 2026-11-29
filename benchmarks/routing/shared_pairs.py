@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
-from context_dag import DeepSeekClient
+from context_dag import DeepSeekClient, pair_by_shared_context
 from benchmarks.hotpotqa.run import ask, normalize
 from benchmarks.routing.live import report
 
@@ -43,7 +43,9 @@ def grouping(policy):
     if policy == "monolith_first_then_full":
         return [[4, 0, 5, 1, 6, 2, 7, 3]]
     if policy == "shared_pairs":
-        return [[i, i + 4] for i in range(4)]
+        return [list(pair) for pair in pair_by_shared_context(
+            [frozenset({f"r{i % 4}"}) for i in range(8)],
+            {f"r{i}": 1 for i in range(4)})]
     if policy == "crossed_pairs":
         return [[i, 4 + (i + 1) % 4] for i in range(4)]
     if policy == "isolated_8":
