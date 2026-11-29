@@ -4,6 +4,7 @@ import argparse
 import json
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -61,7 +62,7 @@ def isolated(items, parallel):
             "report_chars": sum(map(len, reports))}
 
 
-def batched(items, chunk_size):
+def batched(items, chunk_size, *, repair=False):
     client = DeepSeekClient(max_tokens=1000)
     tasks = []
     started = time.perf_counter()
@@ -81,11 +82,19 @@ def batched(items, chunk_size):
             predictions = values
         except Exception as exc:
             error = type(exc).__name__ + ": " + str(exc)
+            if repair:
+                try:
+                    predictions = [ask(client, SYSTEM,
+                                       f"Question: {item['question']}\nReport:\n{report(item)}").get("answer", "")
+                                   for item in group]
+                    error = None
+                except Exception as retry_exc:
+                    error = type(retry_exc).__name__ + ": " + str(retry_exc)
         tasks.extend({"position": start + i, "task_id": item["id"],
                       "prediction": predictions[i],
                       "correct": correct(predictions[i], item) if error is None else 0,
                       "error": error} for i, item in enumerate(group))
-    return {"policy": f"batched_{chunk_size}", "tasks": tasks,
+    return {"policy": f"batched_{chunk_size}" + ("_repair" if repair else ""), "tasks": tasks,
             "elapsed_seconds": round(time.perf_counter() - started, 3),
             "calls": len(client.usages),
             "prompt_tokens": sum(u.get("prompt_tokens", 0) for u in client.usages),
@@ -93,19 +102,41 @@ def batched(items, chunk_size):
             "report_chars": sum(len(report(item)) for item in items)}
 
 
+def parallel_batches(items, chunk_size):
+    """Strengthened single-agent service: independent batch calls run concurrently."""
+    started = time.perf_counter()
+    groups = [items[i:i + chunk_size] for i in range(0, len(items), chunk_size)]
+    with ThreadPoolExecutor(max_workers=len(groups)) as pool:
+        rows = list(pool.map(lambda group: batched(group, chunk_size, repair=True), groups))
+    tasks = []
+    for group_index, row in enumerate(rows):
+        for task in row["tasks"]:
+            tasks.append(dict(task, position=group_index * chunk_size + task["position"]))
+    return {"policy": f"parallel_batched_{chunk_size}", "tasks": tasks,
+            "elapsed_seconds": round(time.perf_counter() - started, 3),
+            "calls": sum(row["calls"] for row in rows),
+            "prompt_tokens": sum(row["prompt_tokens"] for row in rows),
+            "tokens": sum(row["tokens"] for row in rows),
+            "report_chars": sum(row["report_chars"] for row in rows)}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--split", choices=("diagnostic", "evaluation"), required=True)
+    parser.add_argument("--selection", type=Path, default=HERE / "selection_disjoint_reports.json")
     parser.add_argument("--policies", nargs="+", choices=("batched_8", "batched_4",
+                        "batched_2", "batched_8_repair", "batched_4_repair",
+                        "parallel_batched_4", "parallel_batched_2",
                         "sequential_isolated", "parallel_isolated"),
                         default=("batched_8", "batched_4", "sequential_isolated", "parallel_isolated"))
     args = parser.parse_args()
-    selection = json.loads((HERE / "selection_disjoint_reports.json").read_text(encoding="utf-8"))
+    selection = json.loads(args.selection.read_text(encoding="utf-8"))
     lookup = {item["id"]: item for line in (HERE.parent / "musique/data/musique_ans_v1.0_dev.jsonl").open(encoding="utf-8")
               if (item := json.loads(line))["id"] in selection["ids"]}
     first = 0 if args.split == "diagnostic" else selection["diagnostic_batches"]
     last = selection["diagnostic_batches"] if args.split == "diagnostic" else len(selection["ids"]) // 8
-    output = HERE / "results" / f"disjoint_reports_{args.split}.jsonl"
+    suffix = "" if args.selection.name == "selection_disjoint_reports.json" else "_" + args.selection.stem
+    output = HERE / "results" / f"disjoint_reports_{args.split}{suffix}.jsonl"
     output.parent.mkdir(exist_ok=True)
     prior = [json.loads(line) for line in output.open(encoding="utf-8")] if output.exists() else []
     done = {(row["batch"], row["policy"]) for row in prior}
@@ -115,7 +146,10 @@ def main():
             for policy in args.policies:
                 if (batch, policy) in done:
                     continue
-                row = (batched(items, int(policy.split("_")[1])) if policy.startswith("batched") else
+                row = (batched(items, int(policy.split("_")[1]), repair=policy.endswith("_repair"))
+                       if policy.startswith("batched") else
+                       parallel_batches(items, int(policy.split("_")[2]))
+                       if policy.startswith("parallel_batched") else
                        isolated(items, policy == "parallel_isolated"))
                 row.update(batch=batch, split=args.split)
                 handle.write(json.dumps(row, ensure_ascii=False) + "\n")
