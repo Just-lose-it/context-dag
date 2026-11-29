@@ -52,3 +52,18 @@ Targeted handoff and shared read both reduced measured prompt tokens by **80.7%*
 On-demand read decisions were correct on all 64 held-out tasks: all eight shared readers read, and all 56 local readers skipped the report. It matched oracle targeted answers exactly and used 66.2% fewer total tokens than broadcast, but decision calls raised its cost 73.3% above the oracle. The monolithic call is the stronger baseline when all eight tasks can be batched at once: it answered nine more tasks correctly than on-demand and used 47.4% fewer tokens. Paired on-demand versus monolith outcomes were two wins and eleven losses. Thus the non-oracle routing mechanism works, but this task setting does **not** establish a system-level advantage over a strong single context. Sequential scheduler timing cannot establish a streaming or parallel-latency claim. The local first-step tasks use benchmark decomposition and one support paragraph to construct the input; this is a controlled workload, not a natural task-arrival distribution.
 
 Reproduce the summary with `python benchmarks/routing/summarize_on_demand.py`. Question text, answers, predictions, and per-task traces stay in Git-ignored result files.
+
+## Fused local answer and read gate: fresh held-out test
+
+`selection_fused.json` freezes 20 further disjoint batches before calls (`4e5291c`): two diagnostics and 18 held-out batches, for 144 held-out tasks. The fused gate asks a consumer to answer from its local passage in one call and to read the shared report only when local evidence is insufficient. A second call answers after a read. The parallel variant executes the same-level consumers concurrently. All six conditions use `deepseek-flash` and the same frozen task content. Reproduce the figures with `python benchmarks/routing/summarize_fused.py`.
+
+| Policy | Correct / 144 | Shared / 18 | Local / 126 | Calls | Total tokens | Sum of batch wall time |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Broadcast to eight consumers | 78 | 4 | 74 | 144 | 397,963 | 89.8 s |
+| Oracle targeted push | 84 | 4 | 80 | 144 | 74,343 | 85.3 s |
+| Prior non-oracle on-demand | 86 | 4 | 82 | 288 | 145,099 | 161.7 s |
+| Fused local answer/read | 99 | 4 | 95 | 181 | 136,074 | 103.3 s |
+| Parallel fused | 98 | 4 | 94 | 182 | 137,175 | 25.7 s |
+| Strong monolithic eight-task call | **100** | **5** | **95** | **18** | **68,409** | **14.7 s** |
+
+The fused policy read on all 18 shared tasks but also made 19 unnecessary reads on 126 local tasks. It answered 13 more questions than the prior on-demand policy, though this comparison also changes the answer prompt to require a concise entity or phrase and therefore does not isolate the gate. Paired with the monolithic call, fused had six unique wins and seven unique losses. It used almost twice the tokens and more wall time than the monolith. Parallel execution made the fused DAG about four times faster than its sequential version, but did not overtake the monolith. Thus this fresh evaluation does not support a system-level advantage for the fused DAG in a batchable eight-task workload. The large gains over broadcast and oracle targeted are conditional on different prompts and should not be attributed to architecture alone.
