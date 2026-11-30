@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from benchmarks.browsecomp.search_index import SearchIndex
-from benchmarks.browsecomp.run import run_policy, score
+from benchmarks.browsecomp.run import novel_probe_hits, run_policy, score
 
 
 class StubClient:
@@ -27,6 +27,35 @@ class EarlyYieldClient:
         if messages[0]["content"].startswith('Return {"answer"'):
             return json.dumps({"answer": "Mars", "evidence_docids": ["d1"]})
         return json.dumps({"action": "yield", "result": "unverified"})
+
+
+class SelectiveClient:
+    def __init__(self, probe_use):
+        self.probe_use = probe_use
+        self.usages = []
+
+    def __call__(self, messages):
+        self.usages.append({"total_tokens": 100})
+        system = messages[0]["content"]
+        if system.startswith('Return {"answer"'):
+            return json.dumps({"answer": "Mars", "evidence_docids": []})
+        if system.startswith("Evaluate whether"):
+            return json.dumps({"missing": ["missing clue"]})
+        if system.startswith("Classify what"):
+            return json.dumps({"use": self.probe_use, "bridge_entity": "new entity"})
+        if system.startswith('Return {"finding"'):
+            return json.dumps({"finding": "unverified", "evidence_docids": []})
+        return json.dumps({"action": "yield", "result": "unverified"})
+
+
+class SelectiveIndex:
+    def search(self, query, limit=5):
+        docid = "d3" if "missing" in query else "d2" if "beta" in query else "d1"
+        return {"hits": [{"chunk_id": docid, "docid": docid,
+                          "snippet": query + " example", "score": 1.0}]}
+
+    def read(self, ids):
+        return {docid: {"docid": docid, "text": "Relevant " + docid} for docid in ids}
 
 
 class BrowseCompPilotTest(unittest.TestCase):
@@ -53,6 +82,31 @@ class BrowseCompPilotTest(unittest.TestCase):
         self.assertEqual(set(calls["read_by_node"]["lead_0"]), {"d1", "d2"})
         self.assertEqual(calls["search"], 2)
         self.assertEqual(calls["read"], 2)
+
+    def test_novel_probe_requires_query_overlap(self):
+        hits = [{"docid": "old", "snippet": "missing clue", "chunk_id": "old"},
+                {"docid": "new", "snippet": "missing clue evidence", "chunk_id": "new"},
+                {"docid": "irrelevant", "snippet": "missing only", "chunk_id": "irrelevant"}]
+        self.assertEqual([hit["docid"] for hit in novel_probe_hits(hits, {"old"}, "missing clue")], ["new"])
+
+    def test_selective_continues_in_current_node_for_direct_evidence(self):
+        row = {"query": "planet origin", "answer": "Mars", "evidence_docs": [],
+               "gold_docs": [], "negative_docs": []}
+        _, _, calls = run_policy(row, SelectiveIndex(), SelectiveClient("direct"), "selective",
+                                 leads=["alpha", "beta"], full_protocol=True)
+        self.assertEqual(calls["gate_continue"], 1)
+        self.assertEqual(calls["gate_spawn"], 0)
+        self.assertIn("d3", calls["read_by_node"]["lead_0"])
+        self.assertEqual(calls["probe_searches"], 2)
+
+    def test_selective_spawns_only_for_bridge_evidence(self):
+        row = {"query": "planet origin", "answer": "Mars", "evidence_docs": [],
+               "gold_docs": [], "negative_docs": []}
+        _, _, calls = run_policy(row, SelectiveIndex(), SelectiveClient("bridge"), "selective",
+                                 leads=["alpha", "beta"], full_protocol=True)
+        self.assertEqual(calls["gate_spawn"], 1)
+        self.assertEqual(calls["spawn"], 1)
+        self.assertIn("lead_0_gap_0", calls["read_by_node"])
 
 
 if __name__ == "__main__":

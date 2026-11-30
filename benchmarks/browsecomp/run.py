@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 from context_dag import Action, DeepSeekClient, DynamicDAG, JSONAgent
 from benchmarks.hotpotqa.run import ask, normalize
-from benchmarks.browsecomp.search_index import SearchIndex
+from benchmarks.browsecomp.search_index import SearchIndex, terms
 from benchmarks.browsecomp.full_index import FullCorpusIndex
 
 HERE = Path(__file__).parent
@@ -51,9 +51,20 @@ def agent_prompt(main_question, lead, *, root=False, max_tools=4):
             + end + "Never guess from the question alone.")
 
 
+def novel_probe_hits(hits, seen_docids, question):
+    """Require two query terms in a new document's snippet before considering it."""
+    query_terms = set(terms(question))
+    minimum = min(2, len(query_terms))
+    if not minimum:
+        return []
+    return [hit for hit in hits if hit["docid"] not in seen_docids and
+            len(query_terms & set(terms(hit["snippet"]))) >= minimum]
+
+
 def run_policy(row, index, client, policy, leads=None, telemetry=None, *, full_protocol=False):
-    nested = policy in ("dynamic", "guarded")
-    guarded = policy == "guarded"
+    nested = policy in ("dynamic", "guarded", "selective")
+    guarded = policy in ("guarded", "selective")
+    selective = policy == "selective"
     root_prompt = agent_prompt(row["query"], row["query"], root=True,
                                max_tools=8 if full_protocol and policy == "single" else 4)
     if full_protocol and leads:
@@ -64,9 +75,11 @@ def run_policy(row, index, client, policy, leads=None, telemetry=None, *, full_p
     investigation_query = {"root": row["query"]}
     investigation_query.update({f"lead_{i}": lead for i, lead in enumerate(leads or [])})
     expanded = set()
+    checked = set()
     candidate = {}
     calls = {"search": 0, "read": 0, "search_timeouts": 0, "spawn": 0, "gap_checks": 0,
-             "budget_stops": 0, "read_by_node": {}}
+             "budget_stops": 0, "probe_searches": 0, "gate_stop": 0,
+             "gate_continue": 0, "gate_spawn": 0, "read_by_node": {}}
     if telemetry is not None:
         telemetry["dag"] = dag
         telemetry["calls"] = calls
@@ -145,7 +158,7 @@ def run_policy(row, index, client, policy, leads=None, telemetry=None, *, full_p
                 return Action("conclude", result=action.result)
             return action
         if action.name in ("yield", "conclude"):
-            if not nested or depth[ctx.node_id] >= 2 or ctx.node_id in expanded:
+            if not nested or depth[ctx.node_id] >= 2 or ctx.node_id in expanded or ctx.node_id in checked:
                 return Action("yield", result=action.result)
             candidate[ctx.node_id] = action.result
             if guarded:
@@ -154,9 +167,12 @@ def run_policy(row, index, client, policy, leads=None, telemetry=None, *, full_p
                 if calls["spawn"] >= 1 or remaining < reserve:
                     return Action("yield", result=action.result)
             calls["gap_checks"] += 1
+            evidence_excerpt = [item for item in read_snippets if item["node"] == ctx.node_id][:5]
             gap = ask(client,
                 'Evaluate whether a necessary fact for this investigative lead remains unsupported by the finding and cited documents. Return {"missing":["one self-contained factual question",...]}. Give at most two independent missing questions. If the lead is adequately supported, return an empty list. Do not use any gold answer.',
-                f"Lead: {ctx.prompt}\nCurrent finding: {action.result}")
+                f"Lead: {ctx.prompt}\nCurrent finding: {action.result}\n"
+                + (f"Documents actually read: {json.dumps(evidence_excerpt, ensure_ascii=False)}"
+                   if selective else ""))
             missing = gap.get("missing", [])
             if isinstance(missing, list):
                 missing = [question for question in missing[:1 if guarded else 2]
@@ -167,6 +183,48 @@ def run_policy(row, index, client, policy, leads=None, telemetry=None, *, full_p
                 remaining = BUDGET - sum(usage.get("total_tokens", 0) for usage in client.usages)
                 if remaining < (18000 if ctx.node_id == "lead_0" else 12000):
                     missing = []
+            if selective:
+                checked.add(ctx.node_id)
+                if not missing:
+                    calls["gate_stop"] += 1
+                    return Action("yield", result=action.result)
+                question = missing[0]
+                calls["probe_searches"] += 1
+                probe = search_documents(question, 5, ctx.node_id)
+                seen = {docid for docids in calls["read_by_node"].values() for docid in docids}
+                novel = novel_probe_hits(probe.get("hits", []), seen, question)
+                if not novel:
+                    calls["gate_stop"] += 1
+                    return Action("yield", result=action.result)
+                remaining = BUDGET - sum(usage.get("total_tokens", 0) for usage in client.usages)
+                if remaining < (18000 if ctx.node_id == "lead_0" else 12000):
+                    calls["gate_stop"] += 1
+                    return Action("yield", result=action.result)
+                assessment = ask(client,
+                    'Classify what these search snippets offer for the missing factual question. '
+                    'Return {"use":"none|direct|bridge","bridge_entity":""}. '
+                    'Use direct only if a snippet appears to answer the missing question. '
+                    'Use bridge only if a snippet gives a specific new entity needed for another search; '
+                    'name that entity. Otherwise use none. Do not use any gold answer.',
+                    f"Missing question: {question}\nNew search snippets: "
+                    + json.dumps([{"docid": hit["docid"], "snippet": hit["snippet"]}
+                                  for hit in novel[:3]], ensure_ascii=False))
+                use = assessment.get("use")
+                if use == "direct":
+                    calls["gate_continue"] += 1
+                    return Action("read_docs", documents=tuple(hit["chunk_id"] for hit in novel[:3]))
+                bridge = str(assessment.get("bridge_entity", "")).strip()
+                if use == "bridge" and bridge and calls["spawn"] < 1:
+                    child_id = f"{ctx.node_id}_gap_0"
+                    depth[child_id] = 2
+                    investigation_query[child_id] = f"{bridge} {question}"
+                    expanded.add(ctx.node_id)
+                    calls["spawn"] += 1
+                    calls["gate_spawn"] += 1
+                    prompt = agent_prompt(row["query"], question) + f"\nBridge entity from retrieval: {bridge}."
+                    return Action("spawn", children=((child_id, prompt),))
+                calls["gate_stop"] += 1
+                return Action("yield", result=action.result)
             if missing:
                 expanded.add(ctx.node_id)
                 children = []
@@ -246,7 +304,7 @@ def main():
     parser.add_argument("--model", default="deepseek-flash")
     parser.add_argument("--base-url", default="https://api.deepseek.com")
     parser.add_argument("--api-key-file", type=Path)
-    parser.add_argument("--policies", nargs="+", choices=("single", "flat", "dynamic", "guarded"),
+    parser.add_argument("--policies", nargs="+", choices=("single", "flat", "dynamic", "guarded", "selective"),
                         default=("single", "flat", "dynamic"))
     args = parser.parse_args()
     if args.budget < 1000:
