@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT))
 from context_dag import Action, DeepSeekClient, DynamicDAG, JSONAgent
 from benchmarks.hotpotqa.run import ask, normalize
 from benchmarks.browsecomp.search_index import SearchIndex
+from benchmarks.browsecomp.full_index import FullCorpusIndex
 
 HERE = Path(__file__).parent
 BUDGET = 32000
@@ -74,7 +75,7 @@ def run_policy(row, index, client, policy, leads=None, telemetry=None):
         result = index.read(ids)
         if "error" not in result:
             calls["read_by_node"].setdefault(node, []).extend(
-                index.chunks[chunk_id]["docid"] for chunk_id in ids)
+                result[chunk_id]["docid"] for chunk_id in ids)
         return result
 
     def decide(ctx):
@@ -194,12 +195,15 @@ def main():
     parser.add_argument("--limit", type=int)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--selection", type=Path, default=HERE / "selection.json")
+    parser.add_argument("--index-mode", choices=("candidate", "full"), default="candidate")
     parser.add_argument("--policies", nargs="+", choices=("single", "flat", "dynamic", "guarded"),
                         default=("single", "flat", "dynamic"))
     args = parser.parse_args()
     selection = json.loads(args.selection.read_text(encoding="utf-8"))
     offsets = selection[args.split + "_offsets"][:args.limit]
     suffix = "" if args.selection.name == "selection.json" else f"_{args.selection.stem}"
+    if args.index_mode == "full":
+        suffix += "_full"
     output = args.output or HERE / "results" / f"{args.split}{suffix}.jsonl"
     output.parent.mkdir(parents=True, exist_ok=True)
     previous = [json.loads(line) for line in output.open(encoding="utf-8")] if output.exists() else []
@@ -217,10 +221,11 @@ def main():
             if offset in done:
                 continue
             row = load_row(offset)
-            index = SearchIndex(row)
+            index = SearchIndex(row) if args.index_mode == "candidate" else FullCorpusIndex()
             record = {"offset": offset, "query_id": row["query_id"], "split": args.split,
-                      "candidate_docs": len({d["docid"] for group in ("evidence_docs", "gold_docs", "negative_docs")
-                                             for d in row[group]})}
+                      "index_mode": args.index_mode,
+                      "candidate_docs": (len({d["docid"] for group in ("evidence_docs", "gold_docs", "negative_docs")
+                                              for d in row[group]}) if args.index_mode == "candidate" else 100195)}
             if "single" in args.policies:
                 record["single"] = evaluate(row, index, "single")
                 if payment_blocked(record):
