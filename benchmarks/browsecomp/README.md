@@ -90,3 +90,52 @@ python benchmarks/browsecomp/build_full_index.py
 python benchmarks/browsecomp/run.py --split evaluation --selection benchmarks/browsecomp/selection_full_eval.json --index-mode full --screen-plan-path benchmarks/browsecomp/data/full_screen_plans.jsonl --policies single flat guarded --budget 64000 --output benchmarks/browsecomp/results/evaluation_selection_full_eval_full_b64000_bounded.jsonl
 python benchmarks/browsecomp/audit_full.py
 ```
+
+## Paratera GLM-4-Plus full-corpus replication
+
+The original `deepseek-flash` alias was unavailable at the user-provided Paratera
+endpoint, so this is a **separate model run**. The account's model list included
+`DeepSeek-V3-250324`, but its chat endpoint reported no active deployment;
+`GLM-4-Plus` answered a JSON compatibility probe. The key is read at runtime from
+an external file and is never stored in this repository. The same 64 frozen screen
+offsets were planned again with GLM-4-Plus. Of 64, ten met the partial-evidence
+retrieval criterion and three had planning or search errors. Their order was frozen
+in `selection_full_eval_glm4plus.json`: two diagnostics and eight held-out tasks.
+This is still a label-conditioned mechanism sample, not a representative or official
+benchmark score. Plans were produced by GLM-4-Plus and their observed token counts
+were charged equally to all three policies.
+
+The GLM diagnostics exposed early worker termination before any tool use. The final
+protocol requires each worker to search and read the returned top-five windows
+before yielding; the same minimum grounding rule applies to the single context.
+Both diagnostic tasks then completed with nonzero labeled-evidence retrieval in
+at least one policy, but no correct answers. This protocol was committed before
+running the eight held-out tasks.
+
+One held-out task received Paratera HTTP 400 `invalid_request_error` in all three
+policies after their first document read. The following paired table uses the seven
+tasks with complete answers. Counting the common API failure as incorrect gives
+strict exact match 0/8, 2/8, and 1/8 respectively.
+
+| Policy | Strict exact match | Observed tokens | Mean labeled-evidence recall | Searches | Reads | Grandchild expansions |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Single context | 0/7 | 34,818 | 0.064 | 7 | 7 | 0 |
+| Flat two-lead DAG | 2/7 | 112,140 | 0.152 | 18 | 16 | 0 |
+| Guarded dynamic DAG | 1/7 | 164,400 | 0.152 | 21 | 21 | 7 |
+
+Flat and guarded both answered one task that single missed; flat alone answered
+another. Guarded expanded on every completed task. Its grandchildren read 35
+distinct document IDs across the seven tasks, including 13 absent from flat DAG
+reads, but **none of those 13 were labeled evidence**. Thus the current gap detector
+adds cost without a demonstrated evidence or answer gain in this sample. Flat used
+3.22 times the single-context tokens; guarded used 1.47 times flat. The seven-task
+sample and one common API failure are too small for a general performance claim.
+Do not pool this table with the `deepseek-flash` run because the models, plans, and
+selected tasks differ.
+
+```powershell
+python benchmarks/browsecomp/screen_full_corpus.py --model GLM-4-Plus --base-url https://llmapi.paratera.com/v1 --api-key-file PATH_TO_KEY --output benchmarks/browsecomp/data/full_screen_plans_glm4plus.jsonl
+python benchmarks/browsecomp/freeze_full_eval.py --plans benchmarks/browsecomp/data/full_screen_plans_glm4plus.jsonl --output benchmarks/browsecomp/selection_full_eval_glm4plus.json --model GLM-4-Plus
+python benchmarks/browsecomp/run.py --split evaluation --selection benchmarks/browsecomp/selection_full_eval_glm4plus.json --index-mode full --screen-plan-path benchmarks/browsecomp/data/full_screen_plans_glm4plus.jsonl --policies single flat guarded --budget 64000 --model GLM-4-Plus --base-url https://llmapi.paratera.com/v1 --api-key-file PATH_TO_KEY
+python benchmarks/browsecomp/audit_full.py --selection benchmarks/browsecomp/selection_full_eval_glm4plus.json --results benchmarks/browsecomp/results/evaluation_selection_full_eval_glm4plus_full_b64000_GLM_4_Plus.jsonl
+```
