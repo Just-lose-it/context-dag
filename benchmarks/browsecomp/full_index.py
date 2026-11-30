@@ -1,6 +1,7 @@
 """Full-corpus SQLite FTS5 retrieval with bounded, query-focused document reads."""
 
 import sqlite3
+import time
 from pathlib import Path
 from threading import Lock
 
@@ -40,11 +41,20 @@ class FullCorpusIndex:
             return {"hits": []}
         match = " OR ".join(f'"{term}"' for term in query_terms)
         with self.lock:
-            rows = self.db.execute(
-                "SELECT d.docid, d.text, bm25(documents_fts) AS rank "
-                "FROM documents_fts JOIN documents d ON d.rowid=documents_fts.rowid "
-                "WHERE documents_fts MATCH ? ORDER BY rank LIMIT ?",
-                (match, limit)).fetchall()
+            deadline = time.monotonic() + 20
+            self.db.set_progress_handler(lambda: int(time.monotonic() > deadline), 10000)
+            try:
+                rows = self.db.execute(
+                    "SELECT d.docid, d.text, bm25(documents_fts) AS rank "
+                    "FROM documents_fts JOIN documents d ON d.rowid=documents_fts.rowid "
+                    "WHERE documents_fts MATCH ? ORDER BY rank LIMIT ?",
+                    (match, limit)).fetchall()
+            except sqlite3.OperationalError as exc:
+                if "interrupted" not in str(exc):
+                    raise
+                return {"error": "search timed out; use more specific terms"}
+            finally:
+                self.db.set_progress_handler(None, 0)
         hits = []
         for docid, document, rank in rows:
             start, window = self._best_window(document, query_terms)

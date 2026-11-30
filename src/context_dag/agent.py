@@ -34,7 +34,14 @@ class JSONAgent:
         if context.observation is not None:
             history.append({"role": "user", "content": "Tool observation: " + json.dumps(context.observation)})
         raw = self.complete(history)
-        data = json.loads(raw)
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            raw = self.complete(history + [
+                {"role": "assistant", "content": raw},
+                {"role": "user", "content": "The previous response was invalid JSON. Return one short, valid JSON action object."},
+            ])
+            data = json.loads(raw)
         if "action" not in data and "answer" not in data:
             repair = history + [{"role": "user", "content": (
                 "Return exactly one JSON action with an action field: "

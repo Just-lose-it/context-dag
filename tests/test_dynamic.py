@@ -54,6 +54,12 @@ class DynamicTests(unittest.TestCase):
         result = DynamicDAG("task").run(agent, lambda snapshot, store: "final")
         self.assertEqual(result.answer, "final")
 
+    def test_json_agent_repairs_invalid_json_once(self):
+        replies = iter(['{"action":', '{"action":"yield","result":"ok"}'])
+        agent = JSONAgent(lambda messages: next(replies))
+        result = DynamicDAG("task").run(agent, lambda snapshot, store: "final")
+        self.assertEqual(result.answer, "final")
+
     def test_yield_resumes_after_later_stage(self):
         dag = DynamicDAG("root")
         calls = []

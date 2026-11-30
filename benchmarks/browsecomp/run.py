@@ -57,7 +57,7 @@ def run_policy(row, index, client, policy, leads=None, telemetry=None, *, full_p
     depth = {"root": 0, "lead_0": 1, "lead_1": 1}
     expanded = set()
     candidate = {}
-    calls = {"search": 0, "read": 0, "spawn": 0, "gap_checks": 0,
+    calls = {"search": 0, "read": 0, "search_timeouts": 0, "spawn": 0, "gap_checks": 0,
              "budget_stops": 0, "read_by_node": {}}
     if telemetry is not None:
         telemetry["dag"] = dag
@@ -72,7 +72,9 @@ def run_policy(row, index, client, policy, leads=None, telemetry=None, *, full_p
         if (per_node[node]["search"] > per_limit or
                 full_protocol and calls["search"] > 8):
             return {"error": "search limit reached in this context"}
-        return index.search(query, limit)
+        result = index.search(query, limit)
+        calls["search_timeouts"] += int("timed out" in result.get("error", ""))
+        return result
 
     def read_documents(ids, node):
         calls["read"] += 1
