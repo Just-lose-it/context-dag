@@ -47,3 +47,46 @@ python benchmarks/browsecomp/run.py --split diagnostic --selection benchmarks/br
 python benchmarks/browsecomp/run.py --split evaluation --selection benchmarks/browsecomp/selection_v2.json --policies single flat guarded
 python benchmarks/browsecomp/audit.py --selection benchmarks/browsecomp/selection_v2.json --policies single flat guarded
 ```
+
+## Full-corpus conditional mechanism test (in progress)
+
+The full-corpus experiment indexes all 100,195 documents from the pinned official
+[corpus](https://huggingface.co/datasets/Tevatron/browsecomp-plus-corpus). It does not put
+evidence or hard-negative documents into a query-specific candidate pool. A SQLite FTS5
+search returns five documents at most; a read returns a query-focused 200-word window.
+Individual searches time out after 20 seconds and ask the agent to use more specific
+terms. Searches and reads are capped at eight per policy. All policies share the same
+question-only two-lead plan and its token cost, the same `deepseek-flash` model, and
+a 64,000-token observed-usage cap. The cap can be exceeded by one response because
+usage is known only after the API returns. The single context can search iteratively;
+the flat DAG starts two leads; the guarded DAG can add one grandchild when a lead
+reports a concrete missing fact. The finalizer receives bounded excerpts of documents
+actually read by the workers. Nodes run sequentially, so latency is not a measure of
+parallel execution.
+
+`selection_full_screen.json` froze 64 unseen hash-ranked query offsets before content
+inspection. A question-only lead plan and three top-five searches (original question
+plus two leads) found at least one but not all labeled evidence documents on 13 of
+them. `selection_full_eval.json` freezes the first two eligible tasks for diagnostics
+and the other 11 for evaluation. Labels were used to select this partial-retrieval
+stratum and to score results; they were never supplied to agents. This selection
+makes the experiment a **conditional mechanism test**, not an official or representative
+BrowseComp-Plus score. Strict normalized exact match is our local answer metric.
+Decrypted queries, labels, model traces, and predictions remain in ignored local files.
+
+The two diagnostic tasks confirmed that guarded expansion can create a grandchild and
+complete within the 64,000-token cap after repairing occasional malformed model JSON.
+All three policies answered both diagnostic tasks incorrectly. An initial held-out run
+was interrupted on its fifth task by a slow search; a 20-second per-search bound was
+then added, and the 11 tasks were restarted from the beginning under one protocol.
+The restarted run completed two paired tasks (each policy 1/2 exact match), then
+stopped on the third when the API returned HTTP 402. **No 11-task result is available
+yet.** The incomplete third task and the earlier partial run must not be pooled with
+the final paired analysis. When API access is restored, the command below resumes and
+retries the interrupted task; the audit includes only complete paired records.
+
+```powershell
+python benchmarks/browsecomp/build_full_index.py
+python benchmarks/browsecomp/run.py --split evaluation --selection benchmarks/browsecomp/selection_full_eval.json --index-mode full --screen-plan-path benchmarks/browsecomp/data/full_screen_plans.jsonl --policies single flat guarded --budget 64000 --output benchmarks/browsecomp/results/evaluation_selection_full_eval_full_b64000_bounded.jsonl
+python benchmarks/browsecomp/audit_full.py
+```
