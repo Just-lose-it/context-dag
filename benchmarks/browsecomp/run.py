@@ -4,6 +4,7 @@ import argparse
 import json
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -66,7 +67,7 @@ def run_policy(row, index, client, policy, leads=None, telemetry=None, *, full_p
     guarded = policy in ("guarded", "selective")
     selective = policy == "selective"
     root_prompt = agent_prompt(row["query"], row["query"], root=True,
-                               max_tools=8 if full_protocol and policy == "single" else 4)
+                               max_tools=8 if full_protocol and policy in ("single", "single_strong") else 4)
     if full_protocol and leads:
         root_prompt += "\nQuestion-only initial leads: " + json.dumps(leads, ensure_ascii=False)
     dag = DynamicDAG(root_prompt)
@@ -85,11 +86,12 @@ def run_policy(row, index, client, policy, leads=None, telemetry=None, *, full_p
         telemetry["calls"] = calls
     per_node = {}
     read_snippets = []
+    strong_bootstrap = {"step": 0}
 
     def search_documents(query, limit, node):
         calls["search"] += 1
         per_node.setdefault(node, {"search": 0, "read": 0})["search"] += 1
-        per_limit = 8 if full_protocol and policy == "single" else 4
+        per_limit = 8 if full_protocol and policy in ("single", "single_strong") else 4
         if (per_node[node]["search"] > per_limit or
                 full_protocol and calls["search"] > 8):
             return {"error": "search limit reached in this context"}
@@ -100,7 +102,7 @@ def run_policy(row, index, client, policy, leads=None, telemetry=None, *, full_p
     def read_documents(ids, node):
         calls["read"] += 1
         per_node.setdefault(node, {"search": 0, "read": 0})["read"] += 1
-        per_limit = 8 if full_protocol and policy == "single" else 4
+        per_limit = 8 if full_protocol and policy in ("single", "single_strong") else 4
         if (per_node[node]["read"] > per_limit or
                 full_protocol and calls["read"] > 8):
             return {"error": "read limit reached in this context"}
@@ -118,7 +120,38 @@ def run_policy(row, index, client, policy, leads=None, telemetry=None, *, full_p
         return result
 
     def decide(ctx):
-        if policy != "single" and ctx.node_id == "root":
+        if policy == "single_strong" and ctx.node_id == "root" and full_protocol:
+            step = strong_bootstrap["step"]
+            if step == 0:
+                strong_bootstrap["step"] = 1
+                return Action("search_docs", query=leads[0], limit=5)
+            if step == 1:
+                strong_bootstrap["step"] = 2
+                hits = ctx.observation.get("hits", []) if isinstance(ctx.observation, dict) else []
+                if hits:
+                    return Action("read_docs", documents=tuple(hit["chunk_id"] for hit in hits))
+            if strong_bootstrap["step"] == 2:
+                strong_bootstrap["step"] = 3
+                return Action("search_docs", query=leads[1], limit=5)
+            if strong_bootstrap["step"] == 3:
+                strong_bootstrap["step"] = 4
+                hits = ctx.observation.get("hits", []) if isinstance(ctx.observation, dict) else []
+                if hits:
+                    return Action("read_docs", documents=tuple(hit["chunk_id"] for hit in hits))
+            if strong_bootstrap["step"] == 4:
+                strong_bootstrap["step"] = 5
+                dag.nodes["root"].prompt += ("\nInitial documents read for both leads: "
+                                             + json.dumps(read_snippets, ensure_ascii=False))
+                ctx = replace(ctx, prompt=dag.nodes["root"].prompt)
+            if strong_bootstrap["step"] == 5:
+                remaining = BUDGET - sum(usage.get("total_tokens", 0) for usage in client.usages)
+                if remaining <= 22000 or per_node.get("root", {}).get("search", 0) >= 5:
+                    calls["budget_stops"] += int(remaining <= 22000)
+                    answer = ask(client, ANSWER_SCHEMA,
+                        f"Main question: {row['query']}\nDocuments read: "
+                        + json.dumps(read_snippets[:12], ensure_ascii=False))
+                    return Action("conclude", result=json.dumps(answer, ensure_ascii=False))
+        if policy not in ("single", "single_strong") and ctx.node_id == "root":
             if ctx.observation is None:
                 return Action("spawn", children=tuple(
                     (f"lead_{i}", agent_prompt(row["query"], lead)) for i, lead in enumerate(leads)))
@@ -304,7 +337,7 @@ def main():
     parser.add_argument("--model", default="deepseek-flash")
     parser.add_argument("--base-url", default="https://api.deepseek.com")
     parser.add_argument("--api-key-file", type=Path)
-    parser.add_argument("--policies", nargs="+", choices=("single", "flat", "dynamic", "guarded", "selective"),
+    parser.add_argument("--policies", nargs="+", choices=("single", "single_strong", "flat", "dynamic", "guarded", "selective"),
                         default=("single", "flat", "dynamic"))
     args = parser.parse_args()
     if args.budget < 1000:
@@ -355,15 +388,16 @@ def main():
                 raise RuntimeError(f"missing question-only screen plan for offset {offset}")
             shared_leads = stored_plan["leads"] if stored_plan else None
             shared_plan_usages = ([{"total_tokens": stored_plan["plan_tokens"]}] if stored_plan else None)
-            if "single" in args.policies:
-                record["single"] = evaluate(row, index, "single", shared_leads,
-                                            shared_plan_usages, full_protocol=bool(stored_plan))
-                if payment_blocked(record):
-                    emit(record)
-                    if isinstance(index, FullCorpusIndex):
-                        index.close()
-                    return
-            dag_policies = [name for name in args.policies if name != "single"]
+            for single_policy in ("single", "single_strong"):
+                if single_policy in args.policies:
+                    record[single_policy] = evaluate(row, index, single_policy, shared_leads,
+                                                     shared_plan_usages, full_protocol=bool(stored_plan))
+                    if payment_blocked(record):
+                        emit(record)
+                        if isinstance(index, FullCorpusIndex):
+                            index.close()
+                        return
+            dag_policies = [name for name in args.policies if name not in ("single", "single_strong")]
             if dag_policies:
                 planner = DeepSeekClient(max_tokens=900, total_token_budget=BUDGET, **CLIENT_CONFIG)
                 try:
