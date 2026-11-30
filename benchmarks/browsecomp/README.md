@@ -139,3 +139,78 @@ python benchmarks/browsecomp/freeze_full_eval.py --plans benchmarks/browsecomp/d
 python benchmarks/browsecomp/run.py --split evaluation --selection benchmarks/browsecomp/selection_full_eval_glm4plus.json --index-mode full --screen-plan-path benchmarks/browsecomp/data/full_screen_plans_glm4plus.jsonl --policies single flat guarded --budget 64000 --model GLM-4-Plus --base-url https://llmapi.paratera.com/v1 --api-key-file PATH_TO_KEY
 python benchmarks/browsecomp/audit_full.py --selection benchmarks/browsecomp/selection_full_eval_glm4plus.json --results benchmarks/browsecomp/results/evaluation_selection_full_eval_glm4plus_full_b64000_GLM_4_Plus.jsonl
 ```
+
+## Fresh selective-expansion evaluation
+
+`selection_selective_screen.json` froze 128 SHA-256-ranked offsets before their
+encrypted rows were extracted. It excluded all earlier pilot and full-corpus screen
+offsets and locally extracted rows. A new GLM-4-Plus question-only plan and three
+top-five full-corpus searches selected 31 tasks with some but not all labeled
+evidence initially retrievable; five screen calls failed. The first two eligible
+tasks were diagnostics and the remaining 29 were frozen in
+`selection_selective_eval.json` **before any policy evaluation**. Gold labels were
+used for eligibility and scoring only. The result estimates behavior on this
+conditional partial-retrieval stratum, not the official BrowseComp-Plus test set.
+
+The new `selective` policy checks a worker's proposed evidence gap against the
+snippets it actually read. A proposed missing question gets one budget-counted
+five-document probe search. Documents already read by any worker are removed, and
+a candidate must contain at least two terms from the missing question (or all
+available terms if fewer than two). A model then classifies the new snippets as
+`none`, `direct`, or `bridge`: `none` stops; `direct` reads useful documents in the
+current worker; `bridge` may create one grandchild to follow a named entity. The
+same global eight-search/eight-read and 64,000 observed-token caps apply to all
+policies. The original guarded policy remains unchanged. All nodes execute
+sequentially, so this experiment measures answer and token outcomes, not
+parallel speedup.
+
+All 29 held-out tasks completed in all four preregistered policy arms:
+
+| Policy | Strict answer match | Total observed tokens | Mean labeled-evidence recall | Grandchild expansions |
+| --- | ---: | ---: | ---: | ---: |
+| Early-stopping single context | 1/29 | 170,305 | 0.195 | 0 |
+| Flat two-lead DAG | 8/29 | 383,591 | 0.260 | 0 |
+| Guarded dynamic DAG | 10/29 | 696,996 | 0.357 | 28 |
+| Selective controller | 9/29 | 575,438 | 0.332 | 2 |
+
+Guarded answered two tasks that flat missed and lost none that flat answered;
+selective answered one that flat missed and lost none. Selective used 17.4% fewer
+tokens than guarded but answered one fewer task. It made 53 probe searches, stopped
+46 gaps, continued in the current worker on nine, and spawned on two. Its extra
+probe searches raised total searches to 113 versus guarded's 86, while its reads
+fell to 69 versus 86. Guarded found 14 labeled evidence documents absent from
+flat reads across eight tasks. Selective found 11 across seven tasks; only two
+of its 11 came from grandchildren, while the other nine came from continued
+first-level workers. Both selective grandchild runs answered incorrectly.
+
+One task gives a concrete mechanism example: flat missed, while guarded and
+selective answered correctly with two labeled evidence citations and full
+labeled-evidence retrieval. Guarded's grandchild retrieved three evidence
+documents absent from flat reads. Selective obtained the needed evidence by
+continuing in the current worker without spawning and used 21,660 versus
+guarded's 23,847 tokens. Guarded's other answer win over flat had no new labeled
+evidence from its grandchild and no labeled evidence citation, so that win does
+not independently establish the proposed retrieval mechanism.
+
+The early-stopping single context used much less than its allowed budget, so it
+is a weak comparator. A **post-hoc** stronger single-context baseline was added
+after seeing the 29-task policy results: it reads both initial leads in one
+context, can continue searching, and forces an evidence-based answer after five
+searches or when less than 22,000 tokens remain. An evidence-answer fallback was
+added for invalid empty-query actions; the four previously failed tasks were
+rerun and all four remained wrong.
+This stronger baseline answered **8/29** with 797,874 tokens. It tied flat on
+aggregate answer count, with one answer win and one loss against flat. Guarded
+won two and lost none against it; selective won two and lost one. Because the
+baseline and fallback were designed after inspecting evaluation behavior, these
+comparisons are exploratory and require a fresh frozen sample for confirmation.
+Answer differences of one or two questions on 29 label-selected tasks do not
+establish general superiority.
+
+```powershell
+python benchmarks/browsecomp/extract_pinned_rows.py --selection benchmarks/browsecomp/selection_selective_screen.json
+python benchmarks/browsecomp/screen_full_corpus.py --selection benchmarks/browsecomp/selection_selective_screen.json --model GLM-4-Plus --base-url https://llmapi.paratera.com/v1 --api-key-file PATH_TO_KEY --output benchmarks/browsecomp/data/full_screen_plans_selective_glm4plus.jsonl
+python benchmarks/browsecomp/freeze_full_eval.py --screen-selection benchmarks/browsecomp/selection_selective_screen.json --plans benchmarks/browsecomp/data/full_screen_plans_selective_glm4plus.jsonl --output benchmarks/browsecomp/selection_selective_eval.json --model GLM-4-Plus
+python benchmarks/browsecomp/run.py --split evaluation --selection benchmarks/browsecomp/selection_selective_eval.json --index-mode full --screen-plan-path benchmarks/browsecomp/data/full_screen_plans_selective_glm4plus.jsonl --policies single flat guarded selective --budget 64000 --model GLM-4-Plus --base-url https://llmapi.paratera.com/v1 --api-key-file PATH_TO_KEY --output benchmarks/browsecomp/results/evaluation_selective_v1.jsonl
+python benchmarks/browsecomp/audit_selective.py
+```

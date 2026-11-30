@@ -170,6 +170,11 @@ def run_policy(row, index, client, policy, leads=None, telemetry=None, *, full_p
                 calls["budget_stops"] += 1
                 return Action("yield", result=candidate.get(ctx.node_id, '{"finding":"unverified","evidence_docids":[]}'))
         action = agent(ctx)
+        if policy == "single_strong" and action.name == "search_docs" and not action.query.strip():
+            answer = ask(client, ANSWER_SCHEMA,
+                f"Main question: {row['query']}\nDocuments read: "
+                + json.dumps(read_snippets[:12], ensure_ascii=False))
+            return Action("conclude", result=json.dumps(answer, ensure_ascii=False))
         if (full_protocol and action.name in ("yield", "conclude") and
                 (ctx.node_id != "root" or policy == "single")):
             node = ctx.node_id

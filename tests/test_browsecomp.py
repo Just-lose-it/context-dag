@@ -142,6 +142,23 @@ class BrowseCompPilotTest(unittest.TestCase):
         self.assertEqual(calls["search"], 5)
         self.assertEqual(calls["read"], 2)
 
+    def test_strong_single_recovers_from_empty_search_query(self):
+        class EmptySearchClient:
+            def __init__(self):
+                self.usages = []
+            def __call__(self, messages):
+                self.usages.append({"total_tokens": 100})
+                if messages[0]["content"].startswith('Return {"answer"'):
+                    return json.dumps({"answer": "Mars", "evidence_docids": []})
+                return json.dumps({"action": "search_docs", "query": "", "limit": 5})
+        row = {"query": "planet origin", "answer": "Mars", "evidence_docs": [],
+               "gold_docs": [], "negative_docs": []}
+        prediction, _, calls = run_policy(row, SelectiveIndex(), EmptySearchClient(), "single_strong",
+                                          leads=["alpha", "beta"], full_protocol=True)
+        self.assertEqual(prediction["answer"], "Mars")
+        self.assertEqual(calls["search"], 2)
+        self.assertEqual(calls["read"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()
