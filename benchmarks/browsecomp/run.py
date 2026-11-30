@@ -61,6 +61,8 @@ def run_policy(row, index, client, policy, leads=None, telemetry=None, *, full_p
     dag = DynamicDAG(root_prompt)
     agent = JSONAgent(client)
     depth = {"root": 0, "lead_0": 1, "lead_1": 1}
+    investigation_query = {"root": row["query"]}
+    investigation_query.update({f"lead_{i}": lead for i, lead in enumerate(leads or [])})
     expanded = set()
     candidate = {}
     calls = {"search": 0, "read": 0, "search_timeouts": 0, "spawn": 0, "gap_checks": 0,
@@ -122,14 +124,20 @@ def run_policy(row, index, client, policy, leads=None, telemetry=None, *, full_p
                 calls["budget_stops"] += 1
                 return Action("yield", result=candidate.get(ctx.node_id, '{"finding":"unverified","evidence_docids":[]}'))
         action = agent(ctx)
-        if (full_protocol and policy == "single" and action.name in ("yield", "conclude")
-                and not calls["read_by_node"].get("root")):
-            hits = ctx.observation.get("hits", []) if isinstance(ctx.observation, dict) else []
-            if hits:
-                return Action("read_docs", documents=(hits[0]["chunk_id"],))
-            if calls["search"] < 2:
-                query = leads[min(calls["search"], len(leads) - 1)] if leads else row["query"]
-                return Action("search_docs", query=query, limit=5)
+        if (full_protocol and action.name in ("yield", "conclude") and
+                (ctx.node_id != "root" or policy == "single")):
+            node = ctx.node_id
+            if not calls["read_by_node"].get(node):
+                hits = ctx.observation.get("hits", []) if isinstance(ctx.observation, dict) else []
+                if hits:
+                    return Action("read_docs", documents=tuple(hit["chunk_id"] for hit in hits[:5]))
+                searches = per_node.get(node, {}).get("search", 0)
+                if searches < 2:
+                    if node == "root" and leads:
+                        query = leads[min(searches, len(leads) - 1)]
+                    else:
+                        query = investigation_query.get(node, row["query"]) if searches == 0 else row["query"]
+                    return Action("search_docs", query=query, limit=5)
         if action.name == "spawn":
             return Action("yield", result="No verified finding: direct delegation unavailable")
         if ctx.node_id == "root":
@@ -165,6 +173,7 @@ def run_policy(row, index, client, policy, leads=None, telemetry=None, *, full_p
                 for i, subquestion in enumerate(missing):
                     child_id = f"{ctx.node_id}_gap_{i}"
                     depth[child_id] = 2
+                    investigation_query[child_id] = subquestion
                     children.append((child_id, agent_prompt(row["query"], subquestion)))
                 calls["spawn"] += 1
                 return Action("spawn", children=tuple(children))
