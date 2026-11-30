@@ -34,21 +34,25 @@ def plan_leads(row, client):
     return leads
 
 
-def agent_prompt(main_question, lead, *, root=False):
+def agent_prompt(main_question, lead, *, root=False, max_tools=4):
     task = "Solve the main question" if root else f"Investigate this lead: {lead}"
     end = ("Conclude with a JSON string containing answer and evidence_docids. " if root else
            "Yield a concise JSON string containing finding and evidence_docids. ")
     return (f"Main question: {main_question}\n{task}.\n"
             "You have search_docs(query, limit<=5) and read_docs(documents=[chunk_id,...]). "
             "Search with specific clue terms, read promising chunks, and follow newly found entities with new searches. "
-            "Use at most four searches and four reads in this context. Cite exact docids from read chunks. "
+            f"Use at most {max_tools} searches and {max_tools} reads in this context. Cite exact docids from read chunks. "
             + end + "Never guess from the question alone.")
 
 
-def run_policy(row, index, client, policy, leads=None, telemetry=None):
+def run_policy(row, index, client, policy, leads=None, telemetry=None, *, full_protocol=False):
     nested = policy in ("dynamic", "guarded")
     guarded = policy == "guarded"
-    dag = DynamicDAG(agent_prompt(row["query"], row["query"], root=True))
+    root_prompt = agent_prompt(row["query"], row["query"], root=True,
+                               max_tools=8 if full_protocol and policy == "single" else 4)
+    if full_protocol and leads:
+        root_prompt += "\nQuestion-only initial leads: " + json.dumps(leads, ensure_ascii=False)
+    dag = DynamicDAG(root_prompt)
     agent = JSONAgent(client)
     depth = {"root": 0, "lead_0": 1, "lead_1": 1}
     expanded = set()
@@ -63,14 +67,18 @@ def run_policy(row, index, client, policy, leads=None, telemetry=None):
     def search_documents(query, limit, node):
         calls["search"] += 1
         per_node.setdefault(node, {"search": 0, "read": 0})["search"] += 1
-        if per_node[node]["search"] > 4:
+        per_limit = 8 if full_protocol and policy == "single" else 4
+        if (per_node[node]["search"] > per_limit or
+                full_protocol and calls["search"] > 8):
             return {"error": "search limit reached in this context"}
         return index.search(query, limit)
 
     def read_documents(ids, node):
         calls["read"] += 1
         per_node.setdefault(node, {"search": 0, "read": 0})["read"] += 1
-        if per_node[node]["read"] > 4:
+        per_limit = 8 if full_protocol and policy == "single" else 4
+        if (per_node[node]["read"] > per_limit or
+                full_protocol and calls["read"] > 8):
             return {"error": "read limit reached in this context"}
         result = index.read(ids)
         if "error" not in result:
@@ -167,7 +175,7 @@ def score(prediction, row, calls):
             "cited_evidence": len(cited & evidence), "evidence_count": len(evidence)}
 
 
-def evaluate(row, index, policy, leads=None, plan_usages=None):
+def evaluate(row, index, policy, leads=None, plan_usages=None, *, full_protocol=False):
     client = DeepSeekClient(max_tokens=900, total_token_budget=BUDGET)
     if plan_usages:
         client.usages.extend(plan_usages)
@@ -175,7 +183,8 @@ def evaluate(row, index, policy, leads=None, plan_usages=None):
     result = {}
     telemetry = {}
     try:
-        prediction, dag_result, calls = run_policy(row, index, client, policy, leads, telemetry)
+        prediction, dag_result, calls = run_policy(
+            row, index, client, policy, leads, telemetry, full_protocol=full_protocol)
         result.update(prediction=prediction, **score(prediction, row, calls),
                       nodes=len(dag_result.nodes), tool_calls=calls, events=list(dag_result.events))
     except Exception as exc:
@@ -196,9 +205,14 @@ def main():
     parser.add_argument("--output", type=Path)
     parser.add_argument("--selection", type=Path, default=HERE / "selection.json")
     parser.add_argument("--index-mode", choices=("candidate", "full"), default="candidate")
+    parser.add_argument("--screen-plan-path", type=Path)
     parser.add_argument("--policies", nargs="+", choices=("single", "flat", "dynamic", "guarded"),
                         default=("single", "flat", "dynamic"))
     args = parser.parse_args()
+    if args.screen_plan_path and args.index_mode != "full":
+        parser.error("--screen-plan-path requires --index-mode full")
+    screen_plans = ({row["offset"]: row for line in args.screen_plan_path.open(encoding="utf-8")
+                     if (row := json.loads(line))} if args.screen_plan_path else {})
     selection = json.loads(args.selection.read_text(encoding="utf-8"))
     offsets = selection[args.split + "_offsets"][:args.limit]
     suffix = "" if args.selection.name == "selection.json" else f"_{args.selection.stem}"
@@ -226,21 +240,33 @@ def main():
                       "index_mode": args.index_mode,
                       "candidate_docs": (len({d["docid"] for group in ("evidence_docs", "gold_docs", "negative_docs")
                                               for d in row[group]}) if args.index_mode == "candidate" else 100195)}
+            stored_plan = screen_plans.get(offset)
+            if args.screen_plan_path and (not stored_plan or not stored_plan.get("leads")):
+                raise RuntimeError(f"missing question-only screen plan for offset {offset}")
+            shared_leads = stored_plan["leads"] if stored_plan else None
+            shared_plan_usages = ([{"total_tokens": stored_plan["plan_tokens"]}] if stored_plan else None)
             if "single" in args.policies:
-                record["single"] = evaluate(row, index, "single")
+                record["single"] = evaluate(row, index, "single", shared_leads,
+                                            shared_plan_usages, full_protocol=bool(stored_plan))
                 if payment_blocked(record):
                     emit(record)
+                    if isinstance(index, FullCorpusIndex):
+                        index.close()
                     return
             dag_policies = [name for name in args.policies if name != "single"]
             if dag_policies:
                 planner = DeepSeekClient(max_tokens=900, total_token_budget=BUDGET)
                 try:
-                    leads = plan_leads(row, planner)
+                    leads = shared_leads if stored_plan else plan_leads(row, planner)
+                    plan_usages = shared_plan_usages if stored_plan else planner.usages
                     record["plan"] = leads
                     for policy in dag_policies:
-                        record[policy] = evaluate(row, index, policy, leads, planner.usages)
+                        record[policy] = evaluate(row, index, policy, leads, plan_usages,
+                                                  full_protocol=bool(stored_plan))
                         if payment_blocked(record):
                             emit(record)
+                            if isinstance(index, FullCorpusIndex):
+                                index.close()
                             return
                 except Exception as exc:
                     for policy in dag_policies:
@@ -249,8 +275,12 @@ def main():
                                           "tokens": sum(u.get("total_tokens", 0) for u in planner.usages)}
                     if payment_blocked(record):
                         emit(record)
+                        if isinstance(index, FullCorpusIndex):
+                            index.close()
                         return
             emit(record)
+            if isinstance(index, FullCorpusIndex):
+                index.close()
 
 
 if __name__ == "__main__":

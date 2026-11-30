@@ -62,3 +62,6 @@ class FullCorpusIndex:
             return {"error": f"unknown chunk IDs: {unknown}"}
         return {chunk_id: {"docid": self.allowed[chunk_id][0],
                            "text": self.allowed[chunk_id][1]} for chunk_id in chunk_ids}
+
+    def close(self):
+        self.db.close()
