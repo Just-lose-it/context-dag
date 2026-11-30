@@ -63,6 +63,7 @@ def run_policy(row, index, client, policy, leads=None, telemetry=None, *, full_p
         telemetry["dag"] = dag
         telemetry["calls"] = calls
     per_node = {}
+    read_snippets = []
 
     def search_documents(query, limit, node):
         calls["search"] += 1
@@ -84,6 +85,13 @@ def run_policy(row, index, client, policy, leads=None, telemetry=None, *, full_p
         if "error" not in result:
             calls["read_by_node"].setdefault(node, []).extend(
                 result[chunk_id]["docid"] for chunk_id in ids)
+            if full_protocol:
+                for chunk_id in ids:
+                    if len(read_snippets) >= 12:
+                        break
+                    chunk = result[chunk_id]
+                    read_snippets.append({"node": node, "docid": chunk["docid"],
+                                          "text": chunk["text"][:1200]})
         return result
 
     def decide(ctx):
@@ -106,6 +114,14 @@ def run_policy(row, index, client, policy, leads=None, telemetry=None, *, full_p
                 calls["budget_stops"] += 1
                 return Action("yield", result=candidate.get(ctx.node_id, '{"finding":"unverified","evidence_docids":[]}'))
         action = agent(ctx)
+        if (full_protocol and policy == "single" and action.name in ("yield", "conclude")
+                and not calls["read_by_node"].get("root")):
+            hits = ctx.observation.get("hits", []) if isinstance(ctx.observation, dict) else []
+            if hits:
+                return Action("read_docs", documents=(hits[0]["chunk_id"],))
+            if calls["search"] < 2:
+                query = leads[min(calls["search"], len(leads) - 1)] if leads else row["query"]
+                return Action("search_docs", query=query, limit=5)
         if action.name == "spawn":
             return Action("yield", result="No verified finding: direct delegation unavailable")
         if ctx.node_id == "root":
@@ -151,7 +167,9 @@ def run_policy(row, index, client, policy, leads=None, telemetry=None, *, full_p
         findings = [{"node": node["id"], "result": node.get("result", "")}
                     for node in snapshot["nodes"] if node["status"] == "yielded" and node.get("result")]
         return json.dumps(ask(client, ANSWER_SCHEMA,
-            f"Main question: {row['query']}\nFindings: {json.dumps(findings, ensure_ascii=False)}"),
+            f"Main question: {row['query']}\nFindings: {json.dumps(findings, ensure_ascii=False)}\n"
+            + (f"Read evidence excerpts: {json.dumps(read_snippets, ensure_ascii=False)}"
+               if full_protocol else "")),
             ensure_ascii=False)
 
     result = dag.run(decide, finalizer, read_documents=read_documents,
@@ -199,6 +217,7 @@ def evaluate(row, index, policy, leads=None, plan_usages=None, *, full_protocol=
 
 
 def main():
+    global BUDGET
     parser = argparse.ArgumentParser()
     parser.add_argument("--split", choices=("diagnostic", "evaluation"), required=True)
     parser.add_argument("--limit", type=int)
@@ -206,9 +225,13 @@ def main():
     parser.add_argument("--selection", type=Path, default=HERE / "selection.json")
     parser.add_argument("--index-mode", choices=("candidate", "full"), default="candidate")
     parser.add_argument("--screen-plan-path", type=Path)
+    parser.add_argument("--budget", type=int, default=BUDGET)
     parser.add_argument("--policies", nargs="+", choices=("single", "flat", "dynamic", "guarded"),
                         default=("single", "flat", "dynamic"))
     args = parser.parse_args()
+    if args.budget < 1000:
+        parser.error("--budget must be at least 1000")
+    BUDGET = args.budget
     if args.screen_plan_path and args.index_mode != "full":
         parser.error("--screen-plan-path requires --index-mode full")
     screen_plans = ({row["offset"]: row for line in args.screen_plan_path.open(encoding="utf-8")
@@ -218,6 +241,8 @@ def main():
     suffix = "" if args.selection.name == "selection.json" else f"_{args.selection.stem}"
     if args.index_mode == "full":
         suffix += "_full"
+    if args.budget != 32000:
+        suffix += f"_b{args.budget}"
     output = args.output or HERE / "results" / f"{args.split}{suffix}.jsonl"
     output.parent.mkdir(parents=True, exist_ok=True)
     previous = [json.loads(line) for line in output.open(encoding="utf-8")] if output.exists() else []
