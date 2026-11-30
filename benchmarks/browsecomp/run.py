@@ -16,6 +16,7 @@ from benchmarks.browsecomp.full_index import FullCorpusIndex
 
 HERE = Path(__file__).parent
 BUDGET = 32000
+CLIENT_CONFIG = {}
 ANSWER_SCHEMA = ('Return {"answer":"short final answer","evidence_docids":["docid",...]}. '
                  'Use only evidence found through the supplied search and read tools.')
 
@@ -26,9 +27,14 @@ def load_row(offset):
 
 def plan_leads(row, client):
     plan = ask(client,
-        'Return {"leads":["self-contained research question 1","self-contained research question 2"]}. Identify two distinct investigative leads without assuming the answer.',
+        'You are a research planner, not an answerer. Return exactly one JSON object with only the key "leads" and an array of exactly two distinct, self-contained investigative questions. Do not give the final answer. Example shape: {"leads":["What primary source identifies the event?","Which source confirms its date?"]}.',
         f"Question: {row['query']}")
     leads = plan.get("leads", [])
+    if not isinstance(leads, list) or len(leads) != 2 or not all(isinstance(x, str) and x.strip() for x in leads):
+        plan = ask(client,
+            'Repair the planning output. Return exactly {"leads":["question one?","question two?"]}. Both strings must be investigative questions. Do not include "answer" or any other key.',
+            f"Question: {row['query']}")
+        leads = plan.get("leads", [])
     if not isinstance(leads, list) or len(leads) != 2 or not all(isinstance(x, str) and x.strip() for x in leads):
         raise ValueError("planner must return exactly two research leads")
     return leads
@@ -196,7 +202,7 @@ def score(prediction, row, calls):
 
 
 def evaluate(row, index, policy, leads=None, plan_usages=None, *, full_protocol=False):
-    client = DeepSeekClient(max_tokens=900, total_token_budget=BUDGET)
+    client = DeepSeekClient(max_tokens=900, total_token_budget=BUDGET, **CLIENT_CONFIG)
     if plan_usages:
         client.usages.extend(plan_usages)
     start = time.perf_counter()
@@ -228,12 +234,20 @@ def main():
     parser.add_argument("--index-mode", choices=("candidate", "full"), default="candidate")
     parser.add_argument("--screen-plan-path", type=Path)
     parser.add_argument("--budget", type=int, default=BUDGET)
+    parser.add_argument("--model", default="deepseek-flash")
+    parser.add_argument("--base-url", default="https://api.deepseek.com")
+    parser.add_argument("--api-key-file", type=Path)
     parser.add_argument("--policies", nargs="+", choices=("single", "flat", "dynamic", "guarded"),
                         default=("single", "flat", "dynamic"))
     args = parser.parse_args()
     if args.budget < 1000:
         parser.error("--budget must be at least 1000")
     BUDGET = args.budget
+    CLIENT_CONFIG.update(model=args.model, base_url=args.base_url)
+    if args.api_key_file:
+        CLIENT_CONFIG["api_key"] = args.api_key_file.read_text(encoding="utf-8-sig").strip()
+        if not CLIENT_CONFIG["api_key"]:
+            parser.error("API key file is empty")
     if args.screen_plan_path and args.index_mode != "full":
         parser.error("--screen-plan-path requires --index-mode full")
     screen_plans = ({row["offset"]: row for line in args.screen_plan_path.open(encoding="utf-8")
@@ -245,6 +259,8 @@ def main():
         suffix += "_full"
     if args.budget != 32000:
         suffix += f"_b{args.budget}"
+    if args.model != "deepseek-flash":
+        suffix += "_" + "".join(ch if ch.isalnum() else "_" for ch in args.model)
     output = args.output or HERE / "results" / f"{args.split}{suffix}.jsonl"
     output.parent.mkdir(parents=True, exist_ok=True)
     previous = [json.loads(line) for line in output.open(encoding="utf-8")] if output.exists() else []
@@ -264,7 +280,7 @@ def main():
             row = load_row(offset)
             index = SearchIndex(row) if args.index_mode == "candidate" else FullCorpusIndex()
             record = {"offset": offset, "query_id": row["query_id"], "split": args.split,
-                      "index_mode": args.index_mode,
+                      "index_mode": args.index_mode, "model": args.model, "base_url": args.base_url,
                       "candidate_docs": (len({d["docid"] for group in ("evidence_docs", "gold_docs", "negative_docs")
                                               for d in row[group]}) if args.index_mode == "candidate" else 100195)}
             stored_plan = screen_plans.get(offset)
@@ -282,7 +298,7 @@ def main():
                     return
             dag_policies = [name for name in args.policies if name != "single"]
             if dag_policies:
-                planner = DeepSeekClient(max_tokens=900, total_token_budget=BUDGET)
+                planner = DeepSeekClient(max_tokens=900, total_token_budget=BUDGET, **CLIENT_CONFIG)
                 try:
                     leads = shared_leads if stored_plan else plan_leads(row, planner)
                     plan_usages = shared_plan_usages if stored_plan else planner.usages

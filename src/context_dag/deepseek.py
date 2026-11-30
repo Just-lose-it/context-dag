@@ -40,10 +40,12 @@ class DeepSeekClient:
             usage.get("total_tokens", 0) for usage in self.usages
         ) >= self.total_token_budget:
             raise RuntimeError("total token budget exhausted")
-        body = json.dumps({"model": self.model, "messages": messages,
-                           "thinking": {"type": "disabled"}, "temperature": 0,
-                           "max_tokens": self.max_tokens,
-                           "response_format": {"type": "json_object"}}).encode("utf-8")
+        payload = {"model": self.model, "messages": messages, "temperature": 0,
+                   "max_tokens": self.max_tokens,
+                   "response_format": {"type": "json_object"}}
+        if self.base_url.startswith("https://api.deepseek.com"):
+            payload["thinking"] = {"type": "disabled"}
+        body = json.dumps(payload).encode("utf-8")
         request = urllib.request.Request(
             self.base_url + "/chat/completions", data=body, method="POST",
             headers={"Authorization": "Bearer " + self.api_key,

@@ -32,6 +32,22 @@ class DeepSeekTests(unittest.TestCase):
         self.assertEqual(captured[0]["model"], "deepseek-flash")
         self.assertEqual(captured[0]["response_format"]["type"], "json_object")
 
+    def test_non_deepseek_endpoint_omits_thinking_extension(self):
+        class Response(io.BytesIO):
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                self.close()
+        captured = []
+        def fake_open(request, timeout):
+            captured.append(json.loads(request.data))
+            return Response(b'{"choices":[{"message":{"content":"{\\"ok\\":true}"}}]}')
+        with patch("urllib.request.urlopen", fake_open):
+            DeepSeekClient(model="GLM-4-Plus", base_url="https://llmapi.paratera.com/v1",
+                           api_key="test-key")([{"role": "user", "content": "test"}])
+        self.assertEqual(captured[0]["model"], "GLM-4-Plus")
+        self.assertNotIn("thinking", captured[0])
+
 
 if __name__ == "__main__":
     unittest.main()

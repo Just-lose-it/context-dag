@@ -6,7 +6,6 @@ model-policy evaluation or official BrowseComp-Plus score.
 
 import argparse
 import json
-import sqlite3
 import sys
 from pathlib import Path
 
@@ -15,37 +14,42 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
 from context_dag import DeepSeekClient
+from benchmarks.browsecomp.full_index import FullCorpusIndex
 from benchmarks.browsecomp.run import plan_leads
-from benchmarks.browsecomp.search_index import terms
 
 HERE = Path(__file__).parent
 
 
-def top_docids(db, query, limit):
-    tokens = list(dict.fromkeys(terms(query)))[:24]
-    if not tokens:
-        return []
-    expression = " OR ".join(f'"{token}"' for token in tokens)
-    return [row[0] for row in db.execute(
-        "SELECT d.docid FROM documents_fts JOIN documents d "
-        "ON d.rowid=documents_fts.rowid WHERE documents_fts MATCH ? "
-        "ORDER BY bm25(documents_fts) LIMIT ?", (expression, limit))]
+def top_docids(index, query, limit):
+    result = index.search(query, limit)
+    if "error" in result:
+        raise RuntimeError(result["error"])
+    return [hit["docid"] for hit in result["hits"]]
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--selection", type=Path, default=HERE / "selection_full_screen.json")
+    parser.add_argument("--output", type=Path, default=HERE / "data/full_screen_plans.jsonl")
+    parser.add_argument("--model", default="deepseek-flash")
+    parser.add_argument("--base-url", default="https://api.deepseek.com")
+    parser.add_argument("--api-key-file", type=Path)
+    parser.add_argument("--limit", type=int)
     args = parser.parse_args()
     selection = json.loads(args.selection.read_text(encoding="utf-8"))
     offsets = selection["diagnostic_offsets"] + selection["evaluation_offsets"]
-    output = HERE / "data/full_screen_plans.jsonl"
+    if args.limit:
+        offsets = offsets[:args.limit]
+    output = args.output
+    output.parent.mkdir(parents=True, exist_ok=True)
     prior = [json.loads(line) for line in output.open(encoding="utf-8")] if output.exists() else []
     done = {row["offset"] for row in prior}
-    db_path = (HERE / "data/full_corpus.sqlite").resolve()
-    db = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
-    indexed = db.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
-    if indexed != 100195:
-        raise RuntimeError(f"full corpus incomplete: {indexed}")
+    index = FullCorpusIndex()
+    client_config = {"model": args.model, "base_url": args.base_url}
+    if args.api_key_file:
+        client_config["api_key"] = args.api_key_file.read_text(encoding="utf-8-sig").strip()
+        if not client_config["api_key"]:
+            parser.error("API key file is empty")
     with output.open("a", encoding="utf-8") as handle:
         for offset in offsets:
             if offset in done:
@@ -54,12 +58,12 @@ def main():
             if not path.exists():
                 continue
             row = json.loads(path.read_text(encoding="utf-8"))
-            client = DeepSeekClient(max_tokens=300)
-            result = {"offset": offset, "query_id": row["query_id"]}
+            client = DeepSeekClient(max_tokens=300, **client_config)
+            result = {"offset": offset, "query_id": row["query_id"], "model": args.model}
             try:
                 leads = plan_leads(row, client)
                 queries = [row["query"], *leads]
-                hits5 = [top_docids(db, query, 5) for query in queries]
+                hits5 = [top_docids(index, query, 5) for query in queries]
                 evidence = {str(doc["docid"]) for doc in row["evidence_docs"]}
                 gold = {str(doc["docid"]) for doc in row["gold_docs"]}
                 union5 = set().union(*hits5)
@@ -76,6 +80,7 @@ def main():
             print(offset, "partial", result.get("partial_evidence"),
                   "evidence_hits", result.get("evidence_hits"),
                   "error", bool(result.get("error")), flush=True)
+    index.close()
 
 
 if __name__ == "__main__":
