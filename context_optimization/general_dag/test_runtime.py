@@ -1,82 +1,72 @@
 import json
-from threading import Barrier
+from pathlib import Path
+import sys
 import unittest
+sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'src')]
+from context_optimization.general_dag.runtime import build
 
-from context_optimization.general_dag.runtime import run
+def action(name, **args):
+    return {'content': None, 'tool_calls': [{'id': 'offline', 'type': 'function', 'function': {'name': name, 'arguments': json.dumps(args)}}]}
 
-
-def tool(name, **arguments):
-    return {"tool_calls": [{"id": name, "type": "function", "function": {
-        "name": name, "arguments": json.dumps(arguments),
-    }}]}
-
-
-class GeneralDAGTests(unittest.TestCase):
-    def test_terminal_spawn_with_three_sources(self):
-        trace = []
-        both_running = Barrier(2, timeout=3)
-
-        def model(messages, tools):
-            context = json.loads(messages[1]["content"])
+class MemoryTests(unittest.TestCase):
+    def test_handoff_and_expansion(self):
+        module = build([], None)
+        def complete(messages, tools):
+            if not tools and json.loads(messages[1]['content']).get('purpose') == 'subgoal_summary':
+                ctx = json.loads(messages[1]['content'])
+                self.assertTrue(ctx['trajectory'])
+                return {'content': json.dumps({'status': 'achieved', 'observation': 'State inspected',
+                        'unresolved': [], 'evidence_ids': [ctx['node'] + ':0:offline']})}
             if not tools:
-                self.assertEqual(context["results"], {"A": "initial", "B": "first", "C": "second", "D": "combined"})
-                return {"content": "final answer"}
-            node = context["node"]
-            if node == "A":
-                return tool("spawn", result="initial", nodes=[
-                    {"id": "B", "prompt": "first task", "sources": ["A"]},
-                    {"id": "C", "prompt": "second task", "sources": ["A"]},
-                ])
-            if node in ("B", "C"):
-                both_running.wait()
-                if node == "B":
-                    return tool("spawn", result="first", nodes=[
-                        {"id": "D", "prompt": "combine the findings", "sources": ["A", "B", "C"]},
-                    ])
-                return tool("yield", result="second")
-            if len(messages) == 2:
-                return tool("read_dag", verbose=True)
-            observation = json.loads(messages[-1]["content"])
-            self.assertEqual(observation["source_results"], {"A": "initial", "B": "first", "C": "second"})
-            return tool("yield", result="combined")
+                self.assertEqual(len(json.loads(messages[1]['content'])['history']), 2)
+                return {'content': 'complete'}
+            ctx = json.loads(messages[1]['content'])
+            node = ctx['node']
+            turn = sum(m['role'] == 'assistant' for m in messages)
+            if node == 'B':
+                self.assertEqual(ctx['assigned_scope'], '')
+                self.assertEqual(len(ctx['history']), 1)
+                self.assertNotIn('trajectory', ctx['history'][0])
+            if turn == 0:
+                return action('read_dag', verbose=True) if node == 'A' else action('read_trajectory', node_id='A')
+            if turn == 1:
+                self.assertEqual([t['function']['name'] for t in tools], ['set_subgoal'])
+                if node == 'B':
+                    self.assertTrue(json.loads(next(m['content'] for m in reversed(messages) if m['role'] == 'tool'))['result']['trajectory'])
+                return action('set_subgoal', subgoal='Inspect state', reason='Find available evidence', completion_condition='State read')
+            return action('spawn', nodes=[{'id': 'B', 'assigned_scope': '', 'sources': ['A']}]) if node == 'A' else action('yield')
+        self.assertEqual(module.run('goal', complete), 'complete')
 
-        self.assertEqual(run("task", model, trace=trace, max_workers=2), "final answer")
-        starts = [event for event in trace if event["event"] == "handoff"]
-        self.assertCountEqual([(event["node"], event["stage"]) for event in starts],
-                              [("A", 0), ("B", 1), ("C", 1), ("D", 2)])
-        d = next(event for event in starts if event["node"] == "D")
-        self.assertEqual(d["sources"], ["A", "B", "C"])
-        d_in_graph = next(node for node in d["graph"] if node["id"] == "D")
-        self.assertEqual(d_in_graph["created_by"], "B")
-        d_requests = [event for event in trace if event["event"] == "model_call" and event["node"] == "D"]
-        self.assertEqual(len(d_requests), 2)
-        self.assertEqual(d_requests[1]["messages"][-1]["role"], "tool")
-        self.assertEqual(trace[-1], {"node": "finalizer", "event": "conclude", "result": "final answer"})
+    def test_undeclared_work_is_blocked_before_execution(self):
+        from context_optimization.general_dag.runtime import function_tool
+        executed = []
+        tool = function_tool('inspect', 'Generic environment observation', {}, [])
+        replies = iter([action('inspect'), action('inspect')])
+        with self.assertRaisesRegex(RuntimeError, 'ReAct turn limit'):
+            build([tool], lambda *a: executed.append(a)).run('A generic non-coding goal', lambda *a: next(replies), max_turns=2)
+        self.assertEqual(len(executed), 1)
 
-    def test_plain_response_concludes_without_finalizer(self):
-        trace = []
-        answer = run("task", lambda messages, tools: {"content": "direct answer"}, trace=trace)
-        self.assertEqual(answer, "direct answer")
-        self.assertEqual([event["node"] for event in trace if event["event"] == "model_call"], ["A"])
-        self.assertEqual(trace[-1]["event"], "conclude")
+    def test_completed_subgoal_cannot_execute_more_work(self):
+        from context_optimization.general_dag.runtime import function_tool
+        executed = []
+        tool = function_tool('inspect', 'Generic observation', {}, [])
+        replies = iter([action('set_subgoal', subgoal='Inspect', reason='Observe', completion_condition='Observation returned'),
+                        action('inspect'), action('check_subgoal', complete=True, reason='Observed'), action('inspect')])
+        with self.assertRaisesRegex(RuntimeError, 'ReAct turn limit'):
+            build([tool], lambda *a: executed.append(a)).run('Generic goal', lambda *a: next(replies), max_turns=4)
+        self.assertEqual(len(executed), 1)
 
-    def test_future_source_is_rejected(self):
-        def model(messages, tools):
-            return tool("spawn", nodes=[{"id": "B", "prompt": "future task", "sources": ["B"]}])
+    def test_invalid_lifecycle_and_evidence(self):
+        select = action('set_subgoal', subgoal='Inspect', reason='Need evidence', completion_condition='Observed')
+        for replies, pattern in [
+            ([action('yield')], 'Declare'),
+            ([select, select], 'Cannot replace'),
+            ([select, action('yield'), {'content': json.dumps({'status': 'achieved', 'observation': 'Claim', 'unresolved': [], 'evidence_ids': ['fake']})}], 'unknown observations'),
+            ([select, action('yield'), {'content': json.dumps({'status': 'achieved', 'observation': 'Claim', 'unresolved': [], 'evidence_ids': []})}], 'requires observed evidence'),
+        ]:
+            with self.subTest(pattern=pattern):
+                queue = iter(replies)
+                with self.assertRaisesRegex(ValueError, pattern):
+                    build([], None).run('goal', lambda *a: next(queue))
 
-        with self.assertRaisesRegex(ValueError, "this or an earlier stage"):
-            run("task", model)
-
-    def test_evidence_tool_returns_text_to_same_node(self):
-        trace = []
-
-        def model(messages, tools):
-            if len(messages) == 2:
-                calls = tool("read_dag")["tool_calls"] + tool("read_evidence", id="source1")["tool_calls"]
-                return {"tool_calls": calls}
-            self.assertEqual([message["tool_call_id"] for message in messages[-2:]],
-                             ["read_dag", "read_evidence"])
-            return {"content": json.loads(messages[-1]["content"])["text"]}
-
-        self.assertEqual(run("task", model, evidence={"source1": "fact"}, trace=trace), "fact")
-        self.assertEqual(trace[3]["output"], {"id": "source1", "text": "fact"})
+if __name__ == '__main__': unittest.main()

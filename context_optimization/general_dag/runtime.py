@@ -1,205 +1,238 @@
-"""Stage-based General DAG with terminal spawn and explicit context sources."""
+"""Subgoal memory DAG: current trajectory, archived summaries and explicit retrieval.
 
-from concurrent.futures import ThreadPoolExecutor
+HiAgent-inspired memory organization; DAG scheduling is an experimental extension.
+The runtime automatically requests a summary when a node ends. Summary requests
+use the same recorded callback and global model budget as worker requests.
+"""
 from copy import deepcopy
-from dataclasses import dataclass
 import json
-from threading import Lock
+from .legacy_runtime import function_tool, Node, TOOLS, WORKER_PROMPT as ORIGINAL_PROMPT
 
-from context_dag import Artifact, SharedStore
+ROOT_TASK = 'Inspect the current state and select one focused subgoal that advances original_task.'
+TOOL_NOTE = 'Use execute_bash to run repository commands and str_replace_editor to view or edit repository files.'
+WORKER_PROMPT = '''You are a node in a DAG, responsible for only one phase or subtask of the overall task, so that you can maintain a more focused context. You are strongly encouraged to use spawn to delegate subsequent work rather than completing the entire task yourself.
 
+original_task defines the overall goal and constraints. assigned_scope, when provided, bounds this node's work. Your current_subgoal is the single phase or subtask you pursue in this node. Identifying independently investigable branches and deciding how to divide them is also a valid subtask; you may select it as your subgoal and use spawn to delegate the investigation.
 
-GRAPH_KEY = "dag/graph"
-WORKER_PROMPT = (
-    "Work on your assigned subtask through reasoning and tool calls. Observe the DAG to decide your next action.\n\n"
-    "read_dag: Inspect the graph; use verbose mode for source findings. Use read_evidence, when available, "
-    "to inspect relevant passages and assess what to delegate.\n\n"
-    "spawn: If you expect a long context or identify clear subtasks, delegate focused "
-    "reading, summarization, classification, verification, or subquestions. This keeps each node's context "
-    "focused and lets independent subtasks run in parallel to reduce completion time. "
-    "Give each new node a unique ID, a focused prompt, relevant passage IDs or scope, and its "
-    "source node IDs. Ask for brief findings, evidence IDs, and gaps. Publish verified findings in result. "
-    "Spawn ends your execution. New nodes run in the next stage.\n\n"
-    "yield: Stop acting and wait for the stage to finish. You may publish existing findings and gaps in result. "
-    "When all remaining nodes yield, a separate finalizer combines the results.\n\n"
-    "Call spawn or yield on its own after any needed reads return."
-)
-FINALIZER_PROMPT = (
-    "Answer the original task using the work completed across the DAG. "
-    "Combine complementary findings, preserve supporting evidence IDs, and identify any gap that prevents a complete answer."
-)
+Read the available observations and previous subgoal summaries. If assigned_scope is provided, select a subgoal within it. Otherwise, make initial observations and select one focused subgoal that advances original_task. After initial observations, declare your subgoal by calling set_subgoal, including why you chose it and its completion condition, before substantive execution. Do not perform work beyond this subgoal or start another subgoal in this node.
 
+The initial observation turn is for orientation. After its results return, execution tools are unavailable until you declare a subgoal. Choose a bounded objective, even if further investigation is needed. Completion of that objective is the handoff boundary: do not continue into the next phase yourself.
 
-def function_tool(name, description, properties, required):
-    return {"type": "function", "function": {"name": name, "description": description,
-            "parameters": {"type": "object", "properties": properties, "required": required,
-                           "additionalProperties": False}}}
+For example, a research task with independent leads can be divided as follows:
+- Node 1: Define the leads and use spawn to assign them to separate nodes.
+- Node 2: Investigate one lead and report supporting evidence.
+- Node 3: Investigate another lead and report supporting evidence.
+- Node 4 or the finalizer: Combine the findings and cite supporting evidence.
+Each node handles only its own subtask. This illustrates division of work, not a fixed node count; use sequential handoff for dependent work.
 
+The current node retains its complete ReAct interaction. Previous nodes are represented by subgoals and summarized observations. Historical observations describe the state at that time; check the live environment when needed.
 
-STRING = {"type": "string"}
-TOOLS = [
-    function_tool("read_dag", "Read the current graph. Verbose mode includes your source results.",
-                  {"verbose": {"type": "boolean"}}, []),
-    function_tool("yield", "Stop acting and wait for the stage to finish. Optionally publish existing findings.",
-                  {"result": STRING}, []),
-    function_tool("spawn", "End this context and create follow-up contexts for the next stage.", {
-        "result": STRING,
-        "nodes": {"type": "array", "minItems": 1, "items": {"type": "object",
-                  "properties": {"id": STRING, "prompt": STRING,
-                                 "sources": {"type": "array", "items": STRING,
-                                             "description": "Existing DAG node IDs whose results the child needs (for example A). Use [] if none. Put evidence block IDs in prompt, never in sources."}},
-                  "required": ["id", "prompt", "sources"], "additionalProperties": False}},
-    }, ["nodes"]),
-]
-EVIDENCE_TOOL = function_tool("read_evidence", "Read one supplied evidence item by ID.", {"id": STRING}, ["id"])
+read_dag: Inspect the graph; use verbose mode to read findings from your source nodes. Use read_evidence, when available, to inspect relevant passages and assess what to delegate.
+read_trajectory: Retrieve the complete recorded interaction of a previous node when its summary is insufficient.
+set_subgoal: Record your single subgoal, reason for choosing it, and observable completion condition. Initial observations may precede this call; they do not authorize solving the whole task.
+check_subgoal: After each execution batch, compare the observations with your original completion condition. Mark complete as soon as that condition is met; do not add requirements from later phases. Otherwise explain what evidence is still missing within this subgoal. Once complete, only spawn or yield is available.
+When this node ends, the runtime automatically summarizes its subgoal and recorded trajectory. You do not need to request or generate this summary yourself.
+
+spawn: To keep each node's context focused and allow independent subtasks to run in parallel, delegate focused phases or subquestions, including before doing substantive work yourself. First declare a focused subgoal for the decomposition work. Delegate independently investigable unknowns before resolving them yourself; knowing their answers is not a prerequisite for delegation.
+For sequential continuation, create one follow-up node with assigned_scope empty; it inspects the current state and selects its next subgoal. For parallel work, give every new node a distinct bounded assigned_scope. Never assign the entire remaining task. Provide relevant source node IDs. Avoid duplicating existing assignments. Spawn ends this node; new nodes run in the next scheduling stage.
+
+When your subgoal is complete and necessary work remains uncovered, use spawn. If blocked, report the failure or uncertainty and hand off without claiming completion.
+yield: End this node when no additional node needs to be created. It will not resume. When no follow-up nodes remain, the finalizer combines summaries and reports any unresolved gaps.
+
+Call set_subgoal, spawn or yield separately after needed observations return. End through spawn or yield; a text-only response is a progress statement.
+''' + '\n' + TOOL_NOTE
+SUMMARY_PROMPT = '''Summarize this node's recorded trajectory relative to its declared subgoal. Assess whether the completion condition was actually met. Distinguish observed facts from hypotheses and report unresolved work. Return only a JSON object with status (achieved, blocked, or incomplete), observation (concise summary of key actions, observations and resulting state), unresolved (list of strings), and evidence_ids (list of supporting observation IDs supplied in the trajectory). Do not invent observations or infer overall task completion merely because the node ended.'''
+FINALIZER_PROMPT = 'Answer original_task using the subgoal summaries. Distinguish verified completion from unresolved requirements. Do not claim success without supporting observations.'
 
 
-@dataclass
-class Node:
-    id: str
-    prompt: str
-    stage: int = 0
-    created_by: str | None = None
-    sources: tuple[str, ...] = ()
-    status: str = "pending"
+def build(env_tools, execute):
+    from types import SimpleNamespace
+    module = SimpleNamespace(WORKER_PROMPT=WORKER_PROMPT, ROOT_TASK=ROOT_TASK,
+                             FINALIZER_PROMPT=FINALIZER_PROMPT, effective_workers=1)
+    string = {'type': 'string'}
+    strings = {'type': 'array', 'items': string}
+    tools = [
+        function_tool('read_dag', 'Inspect assignments and archived summaries.', {'verbose': {'type': 'boolean'}}, []),
+        function_tool('read_trajectory', 'Expand an archived node trajectory.', {'node_id': string}, ['node_id']),
+        function_tool('set_subgoal', 'Select exactly one subgoal for this node.',
+                      {k: string for k in ('subgoal', 'reason', 'completion_condition')}, ['subgoal', 'reason', 'completion_condition']),
+        function_tool('check_subgoal', 'Evaluate the original completion condition from observed evidence.',
+                      {'complete': {'type': 'boolean'}, 'reason': string}, ['complete', 'reason']),
+        function_tool('spawn', 'End this node and create next-stage nodes.',
+                      {'nodes': {'type': 'array', 'minItems': 1, 'items': {'type': 'object',
+                       'properties': {'id': string, 'assigned_scope': string, 'sources': strings},
+                       'required': ['id', 'assigned_scope', 'sources'], 'additionalProperties': False}}}, ['nodes']),
+        function_tool('yield', 'End this node permanently.', {}, []),
+    ] + env_tools
+    module.TOOLS = tools
 
-
-def result_key(node_id):
-    return f"node/{node_id}/result"
-
-
-def run(task, complete, *, evidence=None, trace=None, max_nodes=12, max_turns=8, max_workers=4):
-    """Run complete(messages, tools) until a worker concludes or the finalizer runs."""
-    if not task.strip() or min(max_nodes, max_turns, max_workers) < 1:
-        raise ValueError("Provide a task and positive node, turn, and worker limits.")
-    trace = [] if trace is None else trace
-    trace_lock = Lock()
-    evidence = {} if evidence is None else dict(evidence)
-    tools = TOOLS + ([EVIDENCE_TOOL] if evidence else [])
-    store = SharedStore()
-    nodes = {"A": Node("A", task)}
-    frontier = [nodes["A"]]
-    graph_version = 0
-
-    def publish_graph():
-        nonlocal graph_version
-        graph_version += 1
-        graph = [{"id": node.id, "stage": node.stage, "status": node.status,
-                  "created_by": node.created_by, "sources": list(node.sources)} for node in nodes.values()]
-        store.write(Artifact(GRAPH_KEY, graph, "runtime", version=graph_version))
-
-    def read_result(source, reader):
-        artifact = store.read(result_key(source), reader)
-        return artifact.value if artifact is not None else None
-
-    def encode(value):
-        return json.dumps(value, ensure_ascii=False)
-
-    def record(event):
-        with trace_lock:
-            trace.append(event)
-
-    def call(node_id, messages, allowed_tools):
-        request = {"node": node_id, "event": "model_call", "messages": deepcopy(messages),
-                   "tools": deepcopy(allowed_tools)}
-        record(request)
-        reply = complete(messages, allowed_tools)
-        request["response"] = deepcopy(reply)
-        return reply
-
-    def run_node(node):
-        graph = store.read(GRAPH_KEY, node.id).value
-        source_results = {source: read_result(source, node.id) for source in node.sources}
-        initial_context = {"node": node.id, "task": node.prompt, "original_task": task,
-                           "sources": list(node.sources), "evidence_ids": list(evidence)}
-        record({"event": "handoff", **initial_context, "stage": node.stage,
-                "graph": deepcopy(graph), "source_results": source_results})
-        messages = [{"role": "system", "content": WORKER_PROMPT},
-                    {"role": "user", "content": encode(initial_context)}]
-        for _ in range(max_turns):
-            reply = call(node.id, messages, tools)
-            calls = reply.get("tool_calls") or []
-            if not calls:
-                answer = reply.get("content")
-                if not isinstance(answer, str) or not answer.strip():
-                    raise ValueError(f"{node.id} returned neither a tool call nor an answer.")
-                return "conclude", {"result": answer}
-            terminal = None
-            messages.append({"role": "assistant", "content": reply.get("content"), "tool_calls": calls})
-            for invocation in calls:
-                name = invocation["function"]["name"]
-                args = json.loads(invocation["function"]["arguments"])
-                if not isinstance(args, dict):
-                    raise ValueError(f"{name} arguments must be an object.")
-                if name in ("spawn", "yield"):
-                    if terminal is not None:
-                        raise ValueError(f"{node.id} returned multiple terminal actions.")
-                    terminal = name, args
-                    continue
-                if name == "read_dag":
-                    observation = {"nodes": graph}
-                    if args.get("verbose", False):
-                        observation["source_results"] = source_results
-                elif name == "read_evidence" and evidence:
-                    evidence_id = args.get("id")
-                    observation = ({"id": evidence_id, "text": evidence[evidence_id]}
-                                   if isinstance(evidence_id, str) and evidence_id in evidence
-                                   else {"error": "Unknown evidence ID."})
-                else:
-                    raise ValueError(f"Unknown tool: {name}")
-                record({"node": node.id, "event": "observation", "tool": name, "output": observation})
-                messages.append({"role": "tool", "tool_call_id": invocation["id"], "content": encode(observation)})
-            if terminal is not None:
-                return terminal
-        raise RuntimeError(f"{node.id} exceeded its ReAct turn limit.")
-
-    def register_children(parent, requested, stage_ids):
-        if not isinstance(requested, list) or not requested or len(nodes) + len(requested) > max_nodes:
-            raise ValueError("Spawn requires a non-empty list within the node limit.")
-        children = []
-        ids = set(nodes)
-        for spec in requested:
-            if not isinstance(spec, dict) or not isinstance(spec.get("id"), str) or not isinstance(spec.get("prompt"), str):
-                raise ValueError("Each new node requires a string ID and prompt.")
-            node_id, prompt, sources = spec["id"], spec["prompt"], spec.get("sources")
-            if not node_id.strip() or node_id == "finalizer" or node_id in ids or not prompt.strip():
-                raise ValueError(f"Invalid or duplicate node ID, or empty prompt: {node_id!r}")
-            if (not isinstance(sources, list) or any(not isinstance(source, str) or source not in stage_ids for source in sources)
-                    or len(sources) != len(set(sources))):
-                raise ValueError(f"Sources for {node_id} must be unique nodes from this or an earlier stage.")
-            ids.add(node_id)
-            children.append(Node(node_id, prompt, parent.stage + 1, parent.id, tuple(sources)))
-        nodes.update((child.id, child) for child in children)
-        return children
-
-    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+    def run(task, complete, *, trace=None, max_nodes=12, max_turns=32, max_workers=4, evidence=None):
+        if evidence:
+            raise ValueError('This coding adapter does not expose supplied evidence; use recorded trajectories.')
+        trace = [] if trace is None else trace
+        nodes = {'A': {'id': 'A', 'assigned_scope': '', 'sources': [], 'stage': 0, 'status': 'pending'}}
+        archives = {}
+        frontier = ['A']
+        env_names = {t['function']['name'] for t in env_tools}
+        def event(**data): trace.append(deepcopy(data))
+        def history(): return [deepcopy(a['memory']) for a in archives.values()]
         while frontier:
-            for node in frontier:
-                node.status = "running"
-            stage_ids = frozenset(nodes)
-            publish_graph()
-            decisions = list(pool.map(run_node, frontier))
-            next_stage = []
-            for node, (action, args) in zip(frontier, decisions):
-                result = args.get("result")
-                if result is not None and not isinstance(result, str):
-                    raise ValueError("A published result must be a string.")
-                if result:
-                    store.write(Artifact(result_key(node.id), result, node.id))
-                node.status = {"spawn": "expanded", "yield": "yielded", "conclude": "concluded"}[action]
-                record({"node": node.id, "stage": node.stage, "event": action, "arguments": args})
-                if action == "conclude":
-                    return result
-                if action == "spawn":
-                    next_stage.extend(register_children(node, args.get("nodes"), stage_ids))
-            frontier = next_stage
+            stage_ids = set(nodes)
+            # Shared coding repository: serialize execution, retain stage barrier.
+            stage_history = history()
+            stage_archives = deepcopy(archives)
+            next_frontier = []
+            for node_id in frontier:
+                node = nodes[node_id]
+                node['status'] = 'running'
+                context = {'node': node_id, 'original_task': task, 'assigned_scope': node['assigned_scope'],
+                           'task': node['assigned_scope'] or ROOT_TASK, 'sources': node['sources'],
+                           'history': stage_history, 'current_subgoal': None}
+                event(event='handoff', **context, stage=node['stage'])
+                messages = [{'role': 'system', 'content': module.WORKER_PROMPT},
+                            {'role': 'user', 'content': json.dumps(context)}]
+                subgoal = None
+                summary = None
+                observation_ids = set()
+                initial_observation_done = False
+                needs_check = False
+                subgoal_complete = False
+                for turn in range(max_turns):
+                    allowed_names = ({'spawn', 'yield'} if subgoal_complete else
+                                     {'check_subgoal'} if needs_check else
+                                     {'set_subgoal'} if subgoal is None and initial_observation_done else
+                                     {t['function']['name'] for t in tools} - {'check_subgoal'})
+                    available = [t for t in tools if t['function']['name'] in allowed_names]
+                    reply = complete(deepcopy(messages), available)
+                    event(event='model_call', node=node_id, messages=messages, tools=available, response=reply)
+                    messages.append({'role': 'assistant', **reply})
+                    calls = reply.get('tool_calls') or []
+                    if not calls:
+                        messages.append({'role': 'user', 'content': 'Continue within your subgoal; end through spawn or yield.'})
+                        continue
+                    names = [c['function']['name'] for c in calls]
+                    if any(n not in allowed_names for n in names):
+                        for call in calls:
+                            messages.append({'role': 'tool', 'tool_call_id': call['id'], 'content': json.dumps({'error': 'Action unavailable in current subgoal state; no actions executed', 'allowed_tools': sorted(allowed_names)})})
+                        messages.append({'role': 'user', 'content': 'Follow the current protocol state. Use only the available tools: ' + ', '.join(sorted(allowed_names))})
+                        event(event='protocol_rejection', node=node_id, attempted=names)
+                        continue
+                    if subgoal is None and initial_observation_done and names != ['set_subgoal']:
+                        raise ValueError('Declare a subgoal after initial observations; no actions executed')
+                    control = {'set_subgoal', 'check_subgoal', 'spawn', 'yield'}
+                    if any(n in control for n in names) and len(calls) != 1:
+                        raise ValueError('Control actions must be called alone; no actions executed')
+                    terminal = False
+                    for call in calls:
+                        name = call['function']['name']
+                        args = json.loads(call['function']['arguments'])
+                        if name == 'set_subgoal':
+                            if subgoal is not None: raise ValueError('Cannot replace current subgoal')
+                            if not all(isinstance(args.get(k), str) and args[k].strip() for k in ('subgoal', 'reason', 'completion_condition')):
+                                raise ValueError('Subgoal, reason and completion condition required')
+                            subgoal = deepcopy(args)
+                            node['subgoal'] = subgoal
+                            result = {'current_subgoal': subgoal}
+                            event(event='subgoal', node=node_id, **subgoal)
+                        elif name == 'check_subgoal':
+                            if type(args.get('complete')) is not bool or not isinstance(args.get('reason'), str) or not args['reason'].strip():
+                                raise ValueError('Completion decision and evidence-based reason required')
+                            subgoal_complete = args['complete']
+                            needs_check = False
+                            result = {'subgoal_complete': subgoal_complete, 'next': 'spawn or yield' if subgoal_complete else 'continue within subgoal'}
+                            event(event='completion_check', node=node_id, **args)
+                        elif name == 'read_dag':
+                            result = {'nodes': deepcopy(list(nodes.values()))}
+                            if args.get('verbose'): result['source_results'] = {i: stage_archives[i]['memory'] for i in node['sources'] if i in stage_archives}
+                        elif name == 'read_trajectory':
+                            target = args.get('node_id')
+                            result = {'node_id': target, 'trajectory': stage_archives[target]['trajectory']} if target in stage_archives else {'error': 'Only previous-stage archived nodes can be expanded'}
+                        elif name in ('spawn', 'yield'):
+                            if subgoal is None: raise ValueError('Declare a subgoal before ending')
+                            children = args.get('nodes', [])
+                            if name == 'spawn':
+                                if not isinstance(children, list) or not children or len(nodes) + len(children) > max_nodes: raise ValueError('Invalid spawn size')
+                                ids = set(nodes)
+                                for child in children:
+                                    i, scope, sources = child.get('id'), child.get('assigned_scope'), child.get('sources')
+                                    if not isinstance(i, str) or not i.strip() or i in ids or i == 'finalizer': raise ValueError('Invalid child ID')
+                                    if not isinstance(scope, str) or (len(children) > 1 and not scope.strip()): raise ValueError('Parallel nodes require bounded scopes')
+                                    if not isinstance(sources, list) or any(not isinstance(s, str) or s not in stage_ids for s in sources): raise ValueError('Invalid sources')
+                                    ids.add(i)
+                                for child in children:
+                                    nodes[child['id']] = {**deepcopy(child), 'stage': node['stage']+1, 'status': 'pending'}
+                                    next_frontier.append(child['id'])
+                            node['status'] = 'expanded' if name == 'spawn' else 'yielded'
+                            event(event=name, node=node_id, arguments=args)
+                            result = {'ended': True}
+                            terminal = True
+                        elif name in env_names:
+                            result = execute(name, args)
+                            if subgoal is not None: needs_check = True
+                        else: raise ValueError('Unknown tool: ' + name)
+                        obs_id = f'{node_id}:{turn}:{call["id"]}'
+                        observation_ids.add(obs_id)
+                        output = {'observation_id': obs_id, 'result': result}
+                        messages.append({'role': 'tool', 'tool_call_id': call['id'], 'content': json.dumps(output)})
+                        event(event='observation', node=node_id, tool=name, output=output)
+                    if subgoal is None:
+                        initial_observation_done = True
+                        messages.append({'role': 'user', 'content': 'Initial observations have returned. Now call set_subgoal to declare one bounded objective and its completion condition. Further investigation must belong to that objective.'})
+                    elif needs_check:
+                        messages.append({'role': 'user', 'content': 'Execution results have returned. Before any further execution, call check_subgoal to evaluate this completion condition: ' + subgoal['completion_condition']})
+                    if terminal:
+                        summary_context = {'purpose': 'subgoal_summary', 'node': node_id,
+                                           'original_task': task, 'subgoal': subgoal,
+                                           'trajectory': deepcopy(messages[2:]),
+                                           'available_observation_ids': sorted(observation_ids)}
+                        summary_messages = [{'role': 'system', 'content': SUMMARY_PROMPT},
+                                            {'role': 'user', 'content': json.dumps(summary_context)}]
+                        event(event='summary_request', node=node_id)
+                        summary_reply = complete(summary_messages, [])
+                        if summary_reply.get('tool_calls'):
+                            raise ValueError('Summarizer cannot call tools')
+                        summary = json.loads(summary_reply.get('content') or '')
+                        if not isinstance(summary, dict) or summary.get('status') not in ('achieved', 'blocked', 'incomplete'):
+                            raise ValueError('Invalid summary status')
+                        if not isinstance(summary.get('observation'), str) or not summary['observation'].strip():
+                            raise ValueError('Invalid summary observation')
+                        if not isinstance(summary.get('unresolved'), list) or not all(isinstance(x, str) for x in summary['unresolved']):
+                            raise ValueError('Invalid unresolved issues')
+                        ids = summary.get('evidence_ids')
+                        if not isinstance(ids, list) or not all(isinstance(i, str) and i in observation_ids for i in ids):
+                            raise ValueError('Summary references unknown observations')
+                        if summary['status'] == 'achieved' and not ids:
+                            raise ValueError('Achievement requires observed evidence')
+                        event(event='summary', node=node_id, summary=summary)
+                        memory = {'node_id': node_id, 'stage': node['stage'], 'subgoal': subgoal,
+                                  'summarized_observation': summary, 'trajectory_ref': node_id}
+                        archives[node_id] = {'memory': memory, 'trajectory': deepcopy(messages[2:])}
+                        event(event='archive', node=node_id, **archives[node_id])
+                        break
+                else: raise RuntimeError(f'{node_id} exceeded its ReAct turn limit.')
+            frontier = next_frontier
+        messages = [{'role': 'system', 'content': module.FINALIZER_PROMPT},
+                    {'role': 'user', 'content': json.dumps({'original_task': task, 'history': history()})}]
+        answer = complete(messages, []).get('content')
+        if not isinstance(answer, str) or not answer.strip(): raise ValueError('Empty finalizer answer')
+        event(event='conclude', node='finalizer', result=answer)
+        return answer
+    module.run = run
+    return module
 
-    publish_graph()
-    context = {"task": task, "graph": store.read(GRAPH_KEY, "finalizer").value,
-               "results": {node_id: read_result(node_id, "finalizer") for node_id in nodes}}
-    messages = [{"role": "system", "content": FINALIZER_PROMPT}, {"role": "user", "content": encode(context)}]
-    answer = call("finalizer", messages, []).get("content")
-    if not isinstance(answer, str) or not answer.strip():
-        raise ValueError("The finalizer did not return an answer.")
-    record({"node": "finalizer", "event": "conclude", "result": answer})
-    return answer
+
+def run(task, complete, *, evidence=None, trace=None, max_nodes=12, max_turns=32, max_workers=1):
+    """Run the current General DAG with optional evidence and automatic summaries."""
+    evidence = {} if evidence is None else dict(evidence)
+    tools = []
+    if evidence:
+        tools.append(function_tool('read_evidence', 'Read a supplied evidence block by ID.',
+                     {'id': {'type': 'string'}}, ['id']))
+    def execute(name, args):
+        key = args.get('id')
+        return {'id': key, 'text': evidence[key]} if key in evidence else {'error': 'Unknown evidence ID'}
+    module = build(tools, execute)
+    module.WORKER_PROMPT = module.WORKER_PROMPT.removesuffix('\n' + TOOL_NOTE)
+    if evidence:
+        task += '\nAvailable evidence IDs: ' + json.dumps(list(evidence))
+    return module.run(task, complete, trace=trace, max_nodes=max_nodes, max_turns=max_turns, max_workers=max_workers)
