@@ -8,11 +8,11 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
 
-from context_optimization.handoff_study.adapters.swe_gym.experiments.native_run import (
+from context_optimization.handoff_study.general_dag_experiment.native_run import (
     ROOT_TASK, SOURCE, extend_original,
 )
-from context_optimization.handoff_study.adapters.swe_gym.experiments.intent_probe import declares_no_delegation
-from context_optimization.handoff_study.adapters.swe_gym.experiments.intent_gated_run import configure
+from context_optimization.handoff_study.general_dag_experiment.intent_probe import declares_no_delegation
+from context_optimization.handoff_study.general_dag_experiment.intent_gated_run import configure
 
 
 def action(name, **args):
