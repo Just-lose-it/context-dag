@@ -1,0 +1,38 @@
+digraph NodeState {
+ graph [rankdir=TB, bgcolor="white", fontname="Microsoft YaHei", fontsize=22, label="单个Worker节点：当前代码的实际状态门控", labelloc=t, pad=0.35, nodesep=0.55, ranksep=0.65, splines=polyline];
+ node [shape=box, style="rounded,filled", fillcolor="#f1f5fb", color="#7d99bc", fontname="Microsoft YaHei", fontsize=16, margin="0.18,0.13"];
+ edge [fontname="Microsoft YaHei", fontsize=13, color="#4c6788", arrowsize=0.7];
+ start [label="新节点\ncurrent_subgoal=null\n当前交互自动完整保留", fillcolor="#dfeaff"];
+ initial [label="可先调用一次初始工具批次\n可读文件、查图或回查旧轨迹\n一批可有多个工具；不能等结果后再继续无目标探索"];
+ gate [label="第一次批次结束即标记 initial_observation_done\n下一轮只允许 set_subgoal\n即使只查了空的read_dag、没有实质环境观察", fillcolor="#ffe6e3", color="#ca746b"];
+ goal [label="set_subgoal（必须单独调用）\n声明一个目标＋选择原因＋完成条件\n同一节点不能替换这个目标", fillcolor="#dfeaff"];
+ ready [label="已声明目标，尚未标记完成\n可以继续调查、读取历史或结束节点"];
+ exec [label="环境执行批次\nexecute_bash / str_replace_editor\n结果追加至当前完整交互", fillcolor="#e7f3ec", color="#6ba18a"];
+ check [label="下一轮强制 check_subgoal\n不能连续执行环境工具\n模型自己给complete布尔值＋reason", fillcolor="#fff0d4", color="#c4a05a"];
+ locked [label="complete=true\n此后只允许 spawn 或 yield\n不能再读文件或回查轨迹", fillcolor="#fff0d4", color="#c4a05a"];
+ query [label="read_dag / read_trajectory\n返回图或历史信息并追加消息\n这些查询本身不设置 needs_check"];
+ end [label="spawn 或 yield\n结束当前节点并自动生成摘要\n原节点不会再恢复执行", fillcolor="#e4edfc"];
+ invalid [label="非法状态动作\n整批不执行、返回协议错误\n仍消耗一次模型调用与节点轮次", fillcolor="#ffe6e3", color="#ca746b"];
+ cap [label="节点32轮 / 外层全局预算限制\n节点超限可能直接报错\n不保证进入摘要或finalizer", fillcolor="#ffe6e3", color="#ca746b"];
+
+ start -> initial [label="先观察"];
+ start -> goal [label="也可直接声明目标"];
+ initial -> gate;
+ gate -> goal;
+ goal -> ready;
+ ready -> exec;
+ exec -> check;
+ check -> ready [label="complete=false"];
+ check -> locked [label="complete=true"];
+ ready -> query [label="按需查询"];
+ query -> ready [label="继续", constraint=false];
+ ready -> end [label="也可直接交接 / 结束\n代码未要求必须先complete=true", color="#a2713e"];
+ locked -> end;
+ gate -> invalid [label="此时仍查文件或查图", style=dashed, color="#bd6d65"];
+ check -> invalid [label="未check又执行", style=dashed, color="#bd6d65"];
+ locked -> invalid [label="仍尝试读文件等", style=dashed, color="#bd6d65"];
+ ready -> cap [label="轮数用尽", style=dotted, color="#bd6d65"];
+ end -> cap [style=invis];
+ note [shape=note, label="注意\n1. 一轮初始观察 ≠ 充分证据。\n2. check_subgoal不是独立裁判。\n3. 声明“探查代码以制定分工”后，\n   可以多轮调查，再决定spawn方案。\n4. 红色项是当前实现限制，不是建议的新设计。", fillcolor="#fff9ed", color="#bca274", fontsize=14];
+ {rank=same; cap; note;}
+}

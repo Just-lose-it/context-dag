@@ -1,0 +1,68 @@
+digraph GeneralDAG {
+ graph [rankdir=TB, bgcolor="#ffffff", fontname="Microsoft YaHei", fontsize=22, label="General DAG：当前实现的调度、记忆与回查", labelloc=t, pad=0.35, nodesep=0.45, ranksep=0.58, splines=polyline];
+ node [shape=box, style="rounded,filled", fillcolor="#f2f6fc", color="#7e9bc2", fontname="Microsoft YaHei", fontsize=15, margin="0.17,0.12"];
+ edge [fontname="Microsoft YaHei", fontsize=12, color="#486587", arrowsize=0.7];
+
+ input [label="输入 original_task\n题目、选项、约束、文件路径\n不是把完整代码文本塞入初始上下文", fillcolor="#e8f4f0", color="#5b9a86"];
+ limits [label="CodeQA 外层适配器（本次参数）\n全局模型调用≤64：worker＋摘要＋finalizer\n环境调用≤80；最多12个节点\n每节点worker≤32轮；单次输出≤3072 token\n同一模型；thinking=disabled\n保存请求、响应、工具结果；调用故障原请求续接", shape=note, fillcolor="#fff8e8", color="#c7a05b", fontsize=13];
+ {rank=same; input; limits;}
+
+ scheduler [label="DAG 调度器\n初始 frontier=[A]；每阶段冻结历史快照\n同阶段节点实际串行执行", fillcolor="#dfeaff", color="#557fc0"];
+ snapshot [label="阶段历史快照（本阶段不更新）\nstage_history：此前已归档节点的全部摘要\nstage_archives：此前节点摘要＋原始交互\n同阶段新结束的兄弟节点仍不可回查", fillcolor="#fff2d9", color="#c29b56"];
+ input -> scheduler;
+ scheduler -> snapshot [label="每个新阶段仅冻结一次"];
+
+ subgraph cluster_active {
+  label="当前执行节点：自动保留完整交互，直至节点结束";
+  color="#77a5dc";style="rounded";fontname="Microsoft YaHei";fontsize=17;
+  context [label="建立当前节点上下文\nWORKER_PROMPT\noriginal_task＋assigned_scope＋sources\n上一阶段全部摘要 history\ncurrent_subgoal 初始为 null"];
+  worker [label="Worker LLM\n每轮按状态过滤可用工具\n完整保留当前节点已经收到的消息\n不需要read_trajectory才能看到自己的历史", fillcolor="#dfeaff", color="#557fc0"];
+  append [label="工具返回追加到当前 messages\n生成 observation_id\n展开旧轨迹也是追加；不会删除原摘要", fillcolor="#e8f4f0", color="#5b9a86"];
+  context -> worker;
+  append -> worker [label="下一轮决策", constraint=false];
+ }
+ snapshot -> context [label="节点启动自动注入摘要\n不依赖verbose调用"];
+
+ subgraph cluster_tools {
+  label="查询和执行工具（受当前状态门控）";
+  color="#a1b6ce";style="rounded";fontname="Microsoft YaHei";fontsize=16;
+  rd [label="read_dag()\n所有节点的登记信息\nID、范围、依赖、阶段、状态、已声明子目标"];
+  rv [label="read_dag(verbose=true)\n上述登记信息\n＋sources指定节点的历史摘要\n不返回原始交互", fillcolor="#fff2d9", color="#c29b56"];
+  rt [label="read_trajectory(node_id)\n按ID取得此前阶段已归档节点的交互\n模型回复、工具调用与观测\n不是所有节点，也不含原始API计费元数据", fillcolor="#f2eaff", color="#9b7bc1"];
+  env [label="环境工具\nexecute_bash / str_replace_editor\n本题DAG各节点共享同一Docker环境\n输入只读、网络禁用、可写scratch", fillcolor="#e8f4f0", color="#5b9a86"];
+ }
+ worker -> rd [label="看图"];
+ worker -> rv [label="看来源摘要"];
+ worker -> rt [label="指定旧节点展开"];
+ worker -> env [label="查文件 / 执行命令"];
+ rd -> append [constraint=false];rv -> append [constraint=false];rt -> append [constraint=false];env -> append [constraint=false];
+
+ nodes [label="实时 nodes 登记表\n包括当前节点、已结束节点及待执行节点", shape=cylinder, fillcolor="#edf2f8"];
+ nodes -> rd [style=dashed, label="元数据", constraint=false];
+ nodes -> rv [style=dashed, constraint=false];
+ snapshot -> rv [style=dashed, label="仅sources对应摘要", constraint=false];
+ snapshot -> rt [style=dashed, label="按ID取此前阶段交互", constraint=false];
+
+ end [label="终结当前节点\nspawn：创建下一阶段子节点\nyield：不创建子节点\n节点结束后不恢复执行", fillcolor="#e4edfc", color="#557fc0"];
+ worker -> end [label="控制动作；详见节点状态图"];
+ sum [label="自动摘要 LLM（独立请求，无工具）\n输入：当前subgoal＋节点完整交互＋observation IDs\n输出：status / observation / unresolved / evidence_ids\nstatus∈achieved、blocked、incomplete", fillcolor="#fff2d9", color="#c29b56"];
+ end -> sum;
+ archive [label="按node_id归档\nmemory：子目标＋摘要＋轨迹引用\ntrajectory：模型回复与工具交互 messages[2:]\n保留原始交互；默认后续只注入摘要", shape=cylinder, fillcolor="#fff2d9", color="#c29b56"];
+ sum -> archive [label="校验JSON结构与引用ID\n不独立证明结论真伪"];
+ archive -> snapshot [style=dashed, label="仅下一阶段重新冻结时可见", constraint=false];
+ end -> nodes [style=dashed, label="更新状态 / 注册子节点", constraint=false];
+
+ barrier [shape=diamond, label="本阶段节点\n都处理完了吗？", fillcolor="#edf2f8"];
+ archive -> barrier;
+ barrier -> context [label="否：下一个同阶段节点\n沿用同一历史快照", constraint=false];
+ next [shape=diamond, label="next_frontier\n有子节点吗？", fillcolor="#edf2f8"];
+ barrier -> next [label="是"];
+ next -> scheduler [label="有：进入下一阶段", constraint=false];
+ final [label="Finalizer LLM\n输入：original_task＋全部已归档摘要\n没有环境工具，也没有read_trajectory\nincomplete/冲突不会自动触发新一轮调查", fillcolor="#ffe9e6", color="#c8786c"];
+ next -> final [label="没有"];
+ answer [label="返回最终答案\n外层评估器单独评分；标准答案不进入模型环境", fillcolor="#e8f4f0", color="#5b9a86"];
+ final -> answer;
+ limits -> worker [style=dotted, constraint=false];
+ limits -> sum [style=dotted, constraint=false];
+ limits -> final [style=dotted, constraint=false];
+}
