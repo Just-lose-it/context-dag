@@ -24,17 +24,21 @@ contains existing node IDs, never evidence IDs or future sibling IDs.
 
 `legacy_runtime.py` preserves the pre-memory General DAG for historical comparisons
 and frozen adapters. `test_legacy_runtime.py` covers its original semantics.
-`test_runtime.py` covers the current memory implementation. `prompt_versions/`
-contains historical prompt snapshots; `runtime.py` is authoritative.
+`test_runtime.py` covers the current memory implementation. Historical prompt snapshots are archived under
+`../_local/archive/20261206/general_dag_prompt_versions/`; `runtime.py` is authoritative.
 
 HiAgent inspired the subgoal memory organization. Explicit DAG node boundaries,
 control tools, completion gates and automatic JSON summaries are local extensions.
 
-Dataset inputs, live-run entries, scoring and results belong to
-`../handoff_study/datasets/`, not this implementation directory.
+Dataset inputs belong to `../datasets/`. Dataset execution and scoring adapters
+belong to `../handoff_study/adapters/`; run outputs belong to local experiment
+directories. This implementation directory does not contain experiment outputs.
 
 Offline check from repository root:
 
 ```text
 python -m unittest discover -s context_optimization/general_dag -p "test_*.py" -v
 ```
+
+Early cases and traces are archived at `../_local/archive/20261206/general_dag_cases/`.
+The selected six-case handoff study is `../_local/summary_handoff/`, separate from this online memory runtime.

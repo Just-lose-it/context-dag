@@ -1,0 +1,1060 @@
+\documentclass[10pt,a4paper,twocolumn]{article}
+\usepackage[margin=18mm,columnsep=7mm]{geometry}
+\usepackage[T1]{fontenc}\usepackage[utf8]{inputenc}
+\usepackage{newtxtext,newtxmath,microtype,booktabs,tabularx,array,enumitem,xcolor}
+\usepackage{listings,needspace}
+\usepackage[hidelinks,breaklinks]{hyperref}
+\usepackage{fancyhdr}
+\pagestyle{fancy}\fancyhf{}\fancyhead[L]{\scriptsize GENERAL DAG VERSUS CONTINUOUS LOOP}
+\fancyhead[R]{\scriptsize CODEQA / 30 PAIRED TASKS}\fancyfoot[C]{\thepage}
+\setlength{\headheight}{13pt}\setlength{\parindent}{1em}\setlength{\parskip}{2pt}
+\setlist[itemize]{leftmargin=*,topsep=3pt,itemsep=2pt,parsep=0pt}
+\raggedbottom\emergencystretch=2em
+\lstset{basicstyle=\ttfamily\footnotesize,breaklines=true,breakatwhitespace=false,columns=fullflexible,keepspaces=true,showstringspaces=false,frame=single,aboveskip=5pt,belowskip=5pt,rulecolor=\color{black!20}}
+\hypersetup{pdftitle={General DAG versus a Continuous ReAct Loop: CodeQA Analysis},pdfsubject={Thirty paired tasks; concise analysis and single-column appendices}}
+\title{General DAG versus a Continuous ReAct Loop:\\A CodeQA Analysis}
+\author{}\date{}
+\begin{document}\maketitle
+\begin{abstract}
+Across 30 paired CodeQA tasks, both systems answer 19 correctly. General DAG uses 53\% more tokens, with four exclusive successes per method. Trajectory analysis locates weaknesses in evidence interpretation, task boundaries, control overhead and final synthesis. Archived-trajectory retrieval is never used. We identify optimization targets along the execution flow while separating answer correctness from reasoning quality.
+\end{abstract}
+
+
+
+\section{Dataset and Experimental Design}
+\subsection{CodeQA}
+CodeQA is the code-repository understanding subset of LongBench v2. Each item supplies a long repository-text context, a question and four choices. Tasks range from locating an API default to tracing a multi-file workflow. The context is a text corpus, not necessarily a runnable project; correct preparation therefore does not guarantee that every requested implementation is present.
+
+We evaluate 30 distinct items from 50 candidates: 16 hard and 14 easy; 18 long, 5 medium and 7 short by source labels. Contexts contain 0.11--16.18 million characters (median 1.94 million). IDs were selected without replacement, excluding a known diagnostic item, without filtering by length, answer or performance. The sample expanded after early exploration, so it is not an independent, preregistered test set.
+
+\begin{center}
+\fcolorbox{black!30}{blue!3}{\begin{minipage}{.91\columnwidth}\small
+\textbf{CodeQA example: Case 26}\\[3pt]
+\textbf{Context excerpt:}\\
+\texttt{fig.canvas.draw\_idle()}\\
+\texttt{\# Need this if transparent=True, to reset colors.}\\[3pt]
+\textbf{Question:} Which function resets colors after saving with \texttt{transparent=True}?\\
+\textbf{Choices:} A remove(); B draw\_idle();\\
+C reset\_colors(); D clear\_all().\\
+\textbf{Key: B.} Both methods locate the explicit call.
+\end{minipage}}
+\end{center}
+
+\subsection{Shared settings and scoring}
+Both arms use DeepSeek-V4.1-Flash, temperature 0, thinking disabled and a 3,072-token output cap. They receive the same unchanged question/context through an isolated Linux environment with network disabled. The answer key is hidden. Shared tools are \texttt{execute\_bash} and \texttt{str\_replace\_editor}; input is read-only and scratch work is permitted.
+
+Each run has a global cap of 64 model calls and 80 environment calls. DAG additionally allows at most 12 nodes and 32 worker turns per node; its summaries and finalizer consume the same global model budget. These equal global caps do not provide equal investigative opportunity.
+
+The primary score uses the final explicit answer letter; strict JSON compliance is reported separately. We retain each canonical run, exclude diagnostic reruns and replaced infrastructure failures, and keep the original DAG budget failure in Case 22. Tokens include retained provider-reported input and output, including repeated context; they are not billing costs.
+
+\subsection{Architectures and primitives}
+\textbf{Loop:} One continuous conversation alternates between reasoning and tools until a text-only answer. All previous messages remain available. There are no explicit subgoals, summaries or separate finalizer.
+
+\textbf{General DAG:} A worker declares one subgoal, investigates, then ends through spawn or yield. A separate summarizer archives its findings. Children run in the next stage; when no nodes remain, a finalizer answers using summaries. The active node retains its full interaction; later nodes receive previous-stage summaries. This is HiAgent-inspired memory organization with a custom DAG controller.
+
+\begin{itemize}
+\item \textbf{set\_subgoal:} objective, reason and completion condition; one goal per node.
+\item \textbf{check\_subgoal:} mandatory after an execution batch; complete=true permits only spawn/yield. It is self-assessment, not an independent judge.
+\item \textbf{spawn / yield:} create follow-up nodes / end without children. The ended node never resumes.
+\item \textbf{read\_dag():} all nodes' scopes, dependencies and status. \textbf{verbose=true} additionally returns sources-selected summaries, not full trajectories.
+\item \textbf{read\_trajectory(id):} one previous-stage node's recorded interaction, appended when requested.
+\end{itemize}
+
+Siblings execute serially, using a frozen archive snapshot. A just-finished sibling is not yet retrievable. All prior-stage summaries are injected into each worker, even if not named in sources. The finalizer has no tools and cannot reopen an investigation.
+
+\subsection{Prompts}
+Both workers share an illustrative optimizer-selection question. The loop traces configuration parsing and the optimizer factory in one conversation; DAG delegates the two unresolved code paths, then combines them. The example illustrates different workflows without prescribing graph size.
+
+DAG explicitly encourages delegation and bounded subgoals. Loop follows ordinary investigation and does not declare subgoals. Summaries record status, findings, unresolved work and evidence IDs; the finalizer is instructed to answer from them. The canonical requests use one worker-prompt version per arm. Prompts are unchanged; their full texts appear in Appendix B.
+
+\section{Overall Results}
+\begin{table}[htbp]\centering\small
+\caption{Canonical outcomes and resource use.}\label{tab:overall}
+\begin{tabularx}{\columnwidth}{@{}Xrr@{}}\toprule
+Metric & DAG & Loop\\\midrule
+Choice accuracy & 19/30 & 19/30\\
+Concluded runs & 29/30 & 30/30\\
+Strict JSON compliance & 29/30 & 2/30\\
+Model calls & 593 & 269\\
+Environment calls & 332 & 378\\
+Input tokens & 4,454,960 & 2,927,153\\
+Output tokens & 132,231 & 71,555\\
+Total tokens & 4,587,191 & 2,998,708\\
+Median tokens / task & 97,762 & 48,345\\\bottomrule
+\end{tabularx}\end{table}
+
+The systems are jointly correct on 15 items, jointly incorrect on 7, and each alone correct on 4. Equal 63.3\% accuracy conceals eight divergent outcomes. Loop usually supplies prose or fenced JSON, explaining its low strict compliance; its content accuracy must not be confused with strict-format accuracy.
+
+DAG uses 53.0\% more tokens and 2.20 times as many model calls, despite 12.2\% fewer environment calls. Its token shares are 85.4\% worker, 13.2\% summarizer and 1.4\% finalizer. Worker tokens alone exceed the entire loop by 30.7\%: summaries are only part of the overhead. Repeated inputs dominate both arms (over 97\%).
+
+Nineteen DAG runs spawn 44 children. Every child depends only on root A; none spawns again. The realized graphs are shallow stars or one-child continuations. Split tasks score 13/19 versus 6/11 unsplit, but self-selected splitting prevents causal attribution.
+
+\section{Why the Answers Differ}
+\subsection{Both incorrect: seven cases}
+The dominant shared weakness is evaluating a claim by related keywords or partial support instead of its exact logical content.
+\begin{itemize}
+\item \textbf{Relations misread (02, 11):} attention is conflated with geometric alignment; spatial/temporal modifiers are swapped but treated as matching.
+\item \textbf{Compound claims weakened (06, 12):} finding email sending substitutes for proving database provenance; missing classification support is dismissed.
+\item \textbf{Global constraints lost (24):} DAG checks local configuration existence rather than LoRA-to-vLLM compatibility.
+\item \textbf{Ambiguous items (01, 24, 25):} an alternative choice has source support, or the premise is version-dependent. Official scores remain unchanged.
+\end{itemize}
+
+These errors often occur after relevant evidence is visible. More retrieval alone would not fix the comparison rule. Case 25 also shows both methods rewriting an option's container-port variable into the host-port variable to make it fit.
+
+\subsection{DAG incorrect, loop correct: four cases}
+\begin{itemize}
+\item \textbf{13---comparison and synthesis:} PiSSA/DoRA branches use different scaling criteria. A negative LoftQ summary becomes positive in the final answer. Loop compares adjacent implementations consistently.
+\item \textbf{16---missing implementation:} DAG ignores incomplete-status warnings. Loop matches the key through wording and remembered behavior, not direct source evidence; this is not a clean retrieval win.
+\item \textbf{20---premature closure:} an unsplit DAG wrongly rejects \texttt{.counts.first()} and stops. Loop distinguishes counts-only grouping from the extra columns retained by DataFrame grouping.
+\item \textbf{22---effective budget:} DAG exhausts 32 node turns with 16 environment calls and 14 checks. Loop completes with 41 model and 40 environment calls.
+\end{itemize}
+
+The mechanisms differ: branch inconsistency, ignored uncertainty, an early local error, and controller-induced budget loss. They should not all be labeled summary information loss.
+
+\subsection{DAG correct, loop incorrect: four cases}
+\begin{itemize}
+\item \textbf{04---focused contribution:} DAG preserves the narrower source claim; loop prefers a broader architectural description. Root already favors the right answer before spawning.
+\item \textbf{10---discriminating subquestion:} focused pose-error versus heterogeneity analysis helps DAG, although its child also makes incorrect absence claims.
+\item \textbf{14---source over memory:} DAG retains PMETIS evidence; loop overrides it with an unverified version narrative.
+\item \textbf{29---scope ambiguity:} DAG matches the key for one test fixture, but its global claim that K15 is absent is false. Loop chooses another scope without justification.
+\end{itemize}
+
+Correct choices do not guarantee sound explanations. Jointly correct Cases 03 and 17 likewise contain workflow or source-coverage caveats. Appendix A separates scored outcomes from rationale quality for every pair.
+
+\section{Orientation and Subgoal Selection}
+The controller requires a goal after one initial observation batch, even if that batch only inspects the graph. It enforces early commitment without checking evidence relevance. Nevertheless, a worker can declare a bounded exploration goal and inspect files before deciding its split.
+\begin{itemize}
+\item \textbf{Evidence:} ten verbose root calls return no source summaries; Case 11 adopts an answer-biased goal; Case 20 closes after one broad execution batch.
+\item \textbf{Direction:} distinguish orientation from substantive evidence; use completion conditions that test alternatives rather than confirm a favored answer.
+\end{itemize}
+
+\section{Decomposition, Checks, and Budget}
+Independent scopes do not ensure comparable predicates or complete coverage. Option-wise branches can overlook shared constraints. Meanwhile, frequent checks consume calls without independently testing truth.
+\begin{itemize}
+\item \textbf{Coverage:} scaling criteria drift in 13; the global LoRA condition is missed in 24. Define common predicates and invariants before splitting.
+\item \textbf{Control cost:} 128 checks and 13 rejected batches across 11 cases. Test milestone checks and clearer permitted actions under matched budgets.
+\item \textbf{Continuation:} Case 22 reaches the local cap without handing off. Make remaining budget visible and evaluate timely continuation.
+\item \textbf{Graph utility:} 44 root-only children and no grandchildren. Assess useful evidence gained, not spawn count; simple lookups may not need decomposition.
+\end{itemize}
+
+Spawn/yield can also end a declared goal without a prior complete=true when no check is pending. Protocol compliance therefore does not certify semantic completion. Serial stages offer no parallel speedup and delay sibling-summary visibility.
+
+\section{Memory and Recovery}
+The intended contract---active interaction fully retained, old nodes summarized---is implemented, but recovery remains unused. Full current context is automatic; verbose does not expand old trajectories.
+\begin{itemize}
+\item \textbf{Redundant access:} 16 graph reads, all at node initialization; five child verbose reads return a summary already injected.
+\item \textbf{Unused recovery:} zero read\_trajectory calls. Test explicit triggers for decisive missing evidence or contradictory summaries.
+\item \textbf{Memory cost:} all old summaries are injected regardless of sources. Compare source-selected history with the current all-history policy.
+\item \textbf{Faithfulness versus use:} 12/16 retain warnings; 13 retains a negative finding; 20 faithfully summarizes an error. Separate compression fidelity from downstream interpretation.
+\end{itemize}
+
+Summary validation checks JSON and evidence IDs, not factual correctness. Future memory should preserve claim scope, counterevidence and unresolved conditions, with retrievable source support.
+
+\section{Finalizer and Decision Quality}
+The finalizer receives summaries only and cannot investigate conflicts. Incomplete status does not automatically trigger follow-up work. Its small 1.4\% token share still controls every concluded DAG answer.
+\begin{itemize}
+\item \textbf{13:} reverses the LoftQ finding---a synthesis error, not missing summary information.
+\item \textbf{12 and 16:} ignores preserved counterevidence or incompleteness.
+\item \textbf{20:} repeats a worker error; no independent verification occurs.
+\item \textbf{Direction:} require consistent claim-level support, retain negative evidence, and test bounded escalation when decisive gaps remain.
+\end{itemize}
+
+Loop has the complementary risk of replacing evidence with a plausible story or remembered version. Continuous context enables revision but does not guarantee it. Any added verifier or escalation must be charged to the same resource accounting.
+
+\section{Limits and Optimization Priorities}
+This study compares complete systems, not decomposition alone: prompts, checks, memory and finalization differ together. Thirty adaptively collected pairs, one trial per arm and a single model cannot establish general superiority or reproducibility. Several items have ambiguous scope or incomplete source coverage. No prompt-example ablation was run, so example overfitting remains unproven.
+
+Priority should follow the diagnosed failures: \textbf{(1)} evidence-based goal boundaries and shared branch criteria; \textbf{(2)} budget-efficient checks and continuation; \textbf{(3)} active recovery and source-selected memory; \textbf{(4)} contradiction-aware finalization. Test these separately on a fixed unseen set, with repeated trials and matched budgets. Report choice accuracy, format compliance, rationale support and failure type separately. The present result is equal scored accuracy at higher DAG cost, with concrete opportunities to improve control and evidence use.
+
+
+\par\label{main:end}\clearpage\onecolumn\appendix
+
+\section{Paired Case Comparisons}
+
+The key and canonical outcomes are unchanged. D/L denote DAG/loop; tokens include input and output. Each case separates the recorded choice from the quality of its supporting reasoning.
+
+\begin{center}\small\begin{tabular}{@{}rllrrrrl@{}}\toprule Case & Key & D / L & D tokens & L tokens & D calls & L calls & Outcome\\\midrule
+
+01 & D & B / B & 320,032 & 60,491 & 45 & 9 & Both incorrect\\
+
+02 & D & C / C & 52,599 & 21,073 & 9 & 5 & Both incorrect\\
+
+03 & A & A / A & 246,938 & 109,212 & 30 & 9 & Both correct\\
+
+04 & D & D / B & 337,569 & 199,942 & 26 & 11 & DAG only correct\\
+
+05 & C & C / C & 42,538 & 15,891 & 10 & 4 & Both correct\\
+
+06 & C & D / D & 158,170 & 187,324 & 29 & 13 & Both incorrect\\
+
+07 & C & C / C & 154,512 & 48,667 & 21 & 6 & Both correct\\
+
+08 & C & C / C & 250,835 & 48,022 & 27 & 6 & Both correct\\
+
+09 & B & B / B & 57,208 & 46,182 & 8 & 6 & Both correct\\
+
+10 & B & B / C & 73,401 & 42,451 & 13 & 6 & DAG only correct\\
+
+11 & B & D / D & 27,981 & 13,648 & 7 & 4 & Both incorrect\\
+
+12 & C & A / A & 113,574 & 119,134 & 19 & 12 & Both incorrect\\
+
+13 & A & C / A & 249,666 & 185,624 & 29 & 12 & Loop only correct\\
+
+14 & C & C / A & 123,180 & 112,336 & 25 & 11 & DAG only correct\\
+
+15 & A & A / A & 71,267 & 21,011 & 15 & 5 & Both correct\\
+
+16 & C & A / C & 367,032 & 452,833 & 33 & 24 & Loop only correct\\
+
+17 & A & A / A & 130,628 & 62,178 & 19 & 8 & Both correct\\
+
+18 & C & C / C & 74,990 & 15,582 & 15 & 4 & Both correct\\
+
+19 & D & D / D & 90,020 & 51,111 & 15 & 7 & Both correct\\
+
+20 & C & B / C & 26,185 & 88,044 & 7 & 11 & Loop only correct\\
+
+21 & A & A / A & 57,393 & 24,737 & 11 & 5 & Both correct\\
+
+22 & B & -- / B & 547,776 & 754,675 & 32 & 41 & Loop only correct\\
+
+23 & A & A / A & 69,553 & 15,313 & 17 & 4 & Both correct\\
+
+24 & D & C / A & 568,686 & 126,351 & 49 & 12 & Both incorrect\\
+
+25 & C & B / B & 28,907 & 38,043 & 8 & 7 & Both incorrect\\
+
+26 & B & B / B & 33,354 & 12,835 & 8 & 4 & Both correct\\
+
+27 & A & A / A & 133,546 & 24,363 & 29 & 5 & Both correct\\
+
+28 & B & B / B & 44,558 & 19,517 & 10 & 5 & Both correct\\
+
+29 & C & C / D & 29,589 & 67,681 & 7 & 9 & DAG only correct\\
+
+30 & A & A / A & 105,504 & 14,437 & 20 & 4 & Both correct\\
+
+\bottomrule\end{tabular}\end{center}
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{01. ggplot2 application scenarios}\label{case:01}
+
+\noindent\textbf{Question.} Which statement is correct considering the application scenario?
+
+\noindent\textbf{A.} Assume you're plotting a histogram, but you want to display the bar toward X-axis, you can only achieve this by coord\_\allowbreak{}flip function.\par
+
+\noindent\textbf{B.} To display the number of cars in different brands, we can use geom\_\allowbreak{}bar function to exhibit\par
+
+\noindent\textbf{C.} Jack draws a plot that have a gap between the data and x-axis. To remove the space and leave some space in the above data, the parameters can be set as expansion(add=c(0, 0.1))\par
+
+\noindent\textbf{D.} Li wants to add a threshold to its bar plot but with subplots for different conditions. The threshold line could be simultaneously added to all the conditions by geom\_\allowbreak{}hline\par
+
+\smallskip\noindent\textbf{Results.} Key D; DAG B; loop B. DAG: 320,032 tokens, 45 model / 33 environment calls. Loop: 60,491 tokens, 9 model / 18 environment calls. Token ratio: 5.29.
+
+\noindent\textbf{Decomposition.} A delegates to 4 child node(s), all sourcing A. B: horizontal-bar exclusivity; C: categorical counts; D: expansion parameters; E: facet threshold lines.
+
+\noindent\textbf{Observed behavior.} Both agents select B, whereas the key is D. The DAG partitions the four options and its count branch finds direct documentation that geom\_\allowbreak{}bar uses stat\_\allowbreak{}count. The loop obtains comparable evidence and prefers B as the more explicit statement.
+
+\noindent\textbf{Assessment.} The official mismatch is not sufficient to establish a clean reasoning failure: B has affirmative support. Both agents also infer too much from an example using mult rather than add. The appropriate diagnosis is unresolved option uniqueness and overconfident elimination, not an inability to understand counting bars.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{02. CoBEVT collaborative perception}\label{case:02}
+
+\noindent\textbf{Question.} What problems does this code base solve in collaborative perception?
+
+\noindent\textbf{A.} This code base solves the problem of limited single-agent perception by enabling point cloud image generation BEV.\par
+
+\noindent\textbf{B.} This code base solves the BEV map prediction problem.\par
+
+\noindent\textbf{C.} This code library achieves spatial alignment through the attention mechanism, generates BEV results, and gives comparative results on the measured dataset.\par
+
+\noindent\textbf{D.} This code base takes into account the real-world factors of communication pressure.\par
+
+\smallskip\noindent\textbf{Results.} Key D; DAG C; loop C. DAG: 52,599 tokens, 9 model / 6 environment calls. Loop: 21,073 tokens, 5 model / 5 environment calls. Token ratio: 2.50.
+
+\noindent\textbf{Decomposition.} No spawn; A investigates the task alone.
+
+\noindent\textbf{Observed behavior.} Both select C instead of D after finding FAX attention, BEV prediction and dataset results. The relevant implementation uses STTF, spatial\_\allowbreak{}correction\_\allowbreak{}matrix and warp\_\allowbreak{}affine for geometric alignment; compression is also explicitly implemented.
+
+\noindent\textbf{Assessment.} The agents combine nearby concepts into an unsupported causal claim that attention performs spatial alignment. They discount compression as optional or not the main contribution, adding a stronger condition than option D states. More retrieval alone would not repair this predicate error.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{03. Scanpy single-cell workflow}\label{case:03}
+
+\noindent\textbf{Question.} In the case you got a collection of 4 single cell sequencing dataset from 4 experiments (10x) from national genome database whereof the development of megakaryocytes in mouse. There are in total 4 days' experiment (Day0, Day3, Day5, Day7). What are the required steps (functions) to clusters evolvement during the development? (Hint: the technical drawback may lead to that two cells are in one droplet which should have been separated)
+
+\noindent\textbf{A.} read\_\allowbreak{}10x\_\allowbreak{}mtx -> sc.external.pp.harmony\_\allowbreak{}integrate-> scrublet-> pp.normalize\_\allowbreak{}total -> pp.log1p -> tl.pca -> pp.neighbors-> tl.umap -> tl.leiden -> pl.umap\par
+
+\noindent\textbf{B.} sc.external.pp.harmony\_\allowbreak{}integrate-> read\_\allowbreak{}10x\_\allowbreak{}mtx -> scrublet-> pp.normalize\_\allowbreak{}total -> pp.log1p -> tl.pca ->  pl.umap -> pp.neighbors -> tl.leiden -> pl.umap\par
+
+\noindent\textbf{C.} read\_\allowbreak{}10x\_\allowbreak{}h5 -> sc.external.pp.harmony\_\allowbreak{}integrate -> scrublet-> pp.normalize\_\allowbreak{}total -> pp.log1p -> tl.pca -> tl.umap -> tl.leiden -> pl.umap\par
+
+\noindent\textbf{D.} sc.external.pp.harmony\_\allowbreak{}integrate -> read\_\allowbreak{}10x\_\allowbreak{}h5 -> scrublet-> pp.normalize\_\allowbreak{}total -> pp.log1p -> tl.pca -> pp.neighbors -> pl.tsne -> tl.tsne\par
+
+\smallskip\noindent\textbf{Results.} Key A; DAG A; loop A. DAG: 246,938 tokens, 30 model / 18 environment calls. Loop: 109,212 tokens, 9 model / 14 environment calls. Token ratio: 2.26.
+
+\noindent\textbf{Decomposition.} A delegates to 3 child node(s), all sourcing A. B: loading/integration order; C: doublet detection; D: preprocessing and clustering order.
+
+\noindent\textbf{Observed behavior.} Both select the keyed A. The DAG splits loading, doublet handling and downstream clustering; the loop evaluates the workflow in one conversation. Both cite the need to load data first and to construct neighbors before clustering/visualization.
+
+\noindent\textbf{Assessment.} This is relative elimination rather than proof that A is an executable recipe: harmony\_\allowbreak{}integrate expects PCA-derived input but A places it before PCA. The loop explicitly recognizes this issue. The keyed success should therefore be separated from full workflow validity.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{04. MACP contributions}\label{case:04}
+
+\noindent\textbf{Question.} What contributions does this code base provide?
+
+\noindent\textbf{A.} This code base proposes a new framework MACP, which is equipped with a single-agent pre-trained model with cooperative capabilities. This model mainly solves the problem of excessive communication pressure.\par
+
+\noindent\textbf{B.} MACP is a decentralized framework. Each vehicle uses a Feature Encoder network with a ConAda module to encode point cloud features locally. After local feature encoding, vehicles communicate with each other through a compression and decompression channel driven by another Con Ada module. This can better reduce communication pressure between vehicles.\par
+
+\noindent\textbf{C.} The lower convolutional layers and activation layers compress the output of the feature encoder to achieve efficient communication with surrounding vehicles.\par
+
+\noindent\textbf{D.} This model can better enable vehicles to transition from single-agent mode to multi-agent cooperative mode.\par
+
+\smallskip\noindent\textbf{Results.} Key D; DAG D; loop B. DAG: 337,569 tokens, 26 model / 16 environment calls. Loop: 199,942 tokens, 11 model / 13 environment calls. Token ratio: 1.69.
+
+\noindent\textbf{Decomposition.} A delegates to 2 child node(s), all sourcing A. B: stated contributions; C: ConAda and compression implementation.
+
+\noindent\textbf{Observed behavior.} DAG selects the keyed D; loop selects B. Root A already favors D before delegating contribution-text and implementation checks. The loop reads the contribution text but regards the more elaborate communication description as preferable.
+
+\noindent\textbf{Assessment.} DAG preserves the narrower contribution interpretation, whereas the loop overextends component evidence to a broader architectural claim. Since A favored D before spawn, the trajectory does not establish that decomposition caused the win. Some distributed/decentralized wording remains interpretive.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{05. BLIP attention internals}\label{case:05}
+
+\noindent\textbf{Question.} If I want to modify BLIP's VQA architecture and load parameters from the caption architecture, but only change the middleware, specifically the internal computation logic of the attention mechanism within the middleware, which class should I modify?
+
+\noindent\textbf{A.} BertLayer\par
+
+\noindent\textbf{B.} BertAttention\par
+
+\noindent\textbf{C.} BertSelfAttention\par
+
+\noindent\textbf{D.} BertIntermediate\par
+
+\smallskip\noindent\textbf{Results.} Key C; DAG C; loop C. DAG: 42,538 tokens, 10 model / 3 environment calls. Loop: 15,891 tokens, 4 model / 5 environment calls. Token ratio: 2.68.
+
+\noindent\textbf{Decomposition.} No spawn; A investigates the task alone.
+
+\noindent\textbf{Observed behavior.} Both select C and locate BertSelfAttention.forward, including Q/K/V projection, attention scores, scaling, softmax and the value multiplication. They distinguish it from the wrapper BertAttention and the feed-forward BertIntermediate.
+
+\noindent\textbf{Assessment.} A localized implementation question is answered with direct, discriminating code evidence. DAG does not split; its declaration, checks, summary and finalizer add overhead without an observed accuracy benefit on this item.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{06. Website functionality and provenance}\label{case:06}
+
+\noindent\textbf{Question.} This is a coarse structure of a website, including frontend, backend, dataset and server information. What kind of function is NOT implemented in this file ?
+
+\noindent\textbf{A.} Using React Framework in frontend structure and building chatbox, time counting down and login panels.\par
+
+\noindent\textbf{B.} Signing and verifying Json Web Token to authenticate user and Being able to serve for uploading/downloading files with backend.\par
+
+\noindent\textbf{C.} Sending password-reset email to the address in backend after getting user's uuid \& email address stored in the database.\par
+
+\noindent\textbf{D.} After successfully deploy the web application with current setting in a remote server,  neither inbound port 8888 or 20248 is needed.\par
+
+\smallskip\noindent\textbf{Results.} Key C; DAG D; loop D. DAG: 158,170 tokens, 29 model / 17 environment calls. Loop: 187,324 tokens, 13 model / 16 environment calls. Token ratio: 0.84.
+
+\noindent\textbf{Decomposition.} A delegates to 4 child node(s), all sourcing A. B: frontend; C: authentication and files; D: reset-email provenance; E: deployment ports.
+
+\noindent\textbf{Observed behavior.} Both select D, key C. The DAG separates frontend, authentication/files, reset-email behavior and deployment. Its email branch treats sendMail as sufficient support for C; the loop makes a similar judgment.
+
+\noindent\textbf{Assessment.} The compound claim concerns data provenance: the database query returns uuid/password, while the recipient username comes from the request. Function existence does not establish that email was fetched from the database. Port mapping alone also cannot settle public-ingress requirements without deployment assumptions.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{07. Molecular-dynamics accuracy}\label{case:07}
+
+\noindent\textbf{Question.} In this molecular dynamics simulation framework, higher performance is achieved at the expense of some simulation accuracy. If performance requirements are not high, which of the following is not a feasible measure to improve simulation accuracy?
+
+\noindent\textbf{A.} Use a larger cutoff radius\par
+
+\noindent\textbf{B.} Updating the neighbor list in each time slice\par
+
+\noindent\textbf{C.} Increasing the skin\par
+
+\noindent\textbf{D.} Decreasing the time slice\par
+
+\smallskip\noindent\textbf{Results.} Key C; DAG C; loop C. DAG: 154,512 tokens, 21 model / 13 environment calls. Loop: 48,667 tokens, 6 model / 10 environment calls. Token ratio: 3.17.
+
+\noindent\textbf{Decomposition.} A delegates to 2 child node(s), all sourcing A. B: cutoff, skin and neighbor lists; C: timestep accuracy.
+
+\noindent\textbf{Observed behavior.} Both select the keyed C. DAG separates neighbor/cutoff/skin behavior from timestep behavior. Both inspect neighbor\_\allowbreak{}skin, force\_\allowbreak{}cutoff and integration parameters.
+
+\noindent\textbf{Assessment.} The selected letter agrees, but rationale quality is uneven: the DAG final answer also describes B as not improving accuracy while choosing C alone, and the loop asserts that increasing skin reduces accuracy more strongly than the local evidence warrants. Agreement is not a full mechanistic validation.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{08. Portrait-to-narrative pipeline}\label{case:08}
+
+\noindent\textbf{Question.} This codebase implements a method for generating stylized narrative images from character portraits. What is the overall process of this method?
+
+\noindent\textbf{A.} The process begins by using the BirefNet model to effectively extract the human subject from the portrait. Once the subject is isolated, the SDXL model takes over, utilizing user-written prompts to generate detailed and lifelike portrait images. Following this, OpenPose and ControlNet are employed to add stylistic enhancements, transforming the generated portraits into visually compelling and stylized artworks that capture the desired narrative essence.\par
+
+\noindent\textbf{B.} The process begins with the YOLO model, which is utilized to detect and locate the human figure within the portrait. Once identified, the human is extracted from the image for further processing. Next, Ipadapter and Pulid are employed to generate high-quality portrait images that maintain the essence of the original subject. Finally, a LoRA model is applied to add stylistic elements, transforming the generated portraits into uniquely stylized artworks that enhance the overall visual appeal and narrative depth.\par
+
+\noindent\textbf{C.} The process begins by extracting the face from the portrait, ensuring a clear focus on the subject's features. An image recognition model is then utilized to generate descriptive prompts that capture the essence of the face. Using these prompts, the Flux model generates four distinct portrait images, each showcasing different artistic interpretations of the original face. Next, reactor face-swapping is applied to seamlessly blend the facial features across the generated images, enhancing diversity and creativity. Finally, the SDXL and ControlNet models are employed to apply stylistic enhancements, transforming the final output into a series of visually striking and stylized portraits that convey a rich narrative and artistic flair.\par
+
+\noindent\textbf{D.} Interpret the portrait using a LLM multimodal model, use stable diffusion base 1.5 to generate portrait images with annotated prompts, and apply a cartoonish model to regenerate for stylization.\par
+
+\smallskip\noindent\textbf{Results.} Key C; DAG C; loop C. DAG: 250,835 tokens, 27 model / 16 environment calls. Loop: 48,022 tokens, 6 model / 7 environment calls. Token ratio: 5.22.
+
+\noindent\textbf{Decomposition.} A delegates to 3 child node(s), all sourcing A. B: subject extraction; C: generation; D: stylization.
+
+\noindent\textbf{Observed behavior.} Both select C. DAG divides extraction, image generation and stylization; loop connects the pipeline within one context. The records identify face segmentation, Joy\_\allowbreak{}caption, Flux generating four images, ReActor and a later SDXL/ControlNet style path.
+
+\noindent\textbf{Assessment.} Stage-based investigation fits the question, but DAG consumes much more context and its final explanation emphasizes the early stages more than the loop explanation does. The successful letter is supported by a recognizable pipeline; not every narrative phrase is independently validated.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{09. Transformers dynamic imports}\label{case:09}
+
+\noindent\textbf{Question.} The Transformers package by Hugging Face is widely used for implementing state-of-the-art natural language processing (NLP) models. The package provides various utilities for dynamic loading of models and managing dependencies. Files inside includes functions for initializing cache directories, checking imports, and dynamically loading modules from the Hugging Face Hub. Which of the following is an inaccurate description?
+
+\noindent\textbf{A.} Conditional Local File Copying: The implementation checks if the module\_\allowbreak{}file is located within the pretrained\_\allowbreak{}model\_\allowbreak{}name\_\allowbreak{}or\_\allowbreak{}path directory (local file). If it is, it only copies the specific module\_\allowbreak{}file to the Transformers dynamic modules cache (HF\_\allowbreak{}MODULES\_\allowbreak{}CACHE) when the file is new or has changed since the last copy. This avoids creating unnecessary nested folders in the cache for local files.\par
+
+\noindent\textbf{B.} Relative Import Handling:  The function get\_\allowbreak{}cached\_\allowbreak{}module\_\allowbreak{}file doesn't just copy the module\_\allowbreak{}file itself. It also checks for any relative imports used within the file (get\_\allowbreak{}relative\_\allowbreak{}imports). It then uses an iterative process to retrieves and copies these additional files (get\_\allowbreak{}relative\_\allowbreak{}import\_\allowbreak{}files) to the cache alongside the main module. This ensures all dependencies are met when importing the dynamic module.\par
+
+\noindent\textbf{C.} Versioning with Git Commit Hash: When dealing with modules from a remote repository (not a local file), the code extracts the commit hash associated with the downloaded files (extract\_\allowbreak{}commit\_\allowbreak{}hash). This hash is used to create a subfolder within the cache with the same name. This allows for versioning of the downloaded module files based on the specific Git commit they correspond to.\par
+
+\noindent\textbf{D.} Hidden Warning for Downloaded Code: There's a subtle warning message logged (logger.warning) if new files are downloaded during the process and the revision argument is not set. This warns the user that new versions of code files were downloaded and suggests pinning a specific revision to avoid unexpected changes. This message might be easy to miss if not paying close attention.\par
+
+\smallskip\noindent\textbf{Results.} Key B; DAG B; loop B. DAG: 57,208 tokens, 8 model / 4 environment calls. Loop: 46,182 tokens, 6 model / 8 environment calls. Token ratio: 1.24.
+
+\noindent\textbf{Decomposition.} No spawn; A investigates the task alone.
+
+\noindent\textbf{Observed behavior.} Both select B. They inspect get\_\allowbreak{}cached\_\allowbreak{}module\_\allowbreak{}file and distinguish check\_\allowbreak{}imports/get\_\allowbreak{}relative\_\allowbreak{}imports from the separately named get\_\allowbreak{}relative\_\allowbreak{}import\_\allowbreak{}files helper.
+
+\noindent\textbf{Assessment.} The decisive feature is the exact call site rather than the generic fact that relative dependencies are handled. Both methods preserve this distinction. This is a useful control against the relation-confusion failures in Cases 02 and 11.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{10. V2X-ViT real-world factors}\label{case:10}
+
+\noindent\textbf{Question.} Which realistic factor in collaborative perception does this algorithm model mainly address?
+
+\noindent\textbf{A.} This algorithm model takes into account the realistic factors of communication overload and solves the problem of excessive communication pressure.\par
+
+\noindent\textbf{B.} This model takes into account real-world problems, which are time asynchrony and posture errors, and solves the problem of spatial alignment.\par
+
+\noindent\textbf{C.} This algorithm model takes into account real-world issues such as time asynchrony and sensor heterogeneity, and solves the problem of time and spatial alignment.\par
+
+\noindent\textbf{D.} The algorithm model takes into account realistic issues such as communication pressure overload and solves the problem of communication strategy\par
+
+\smallskip\noindent\textbf{Results.} Key B; DAG B; loop C. DAG: 73,401 tokens, 13 model / 7 environment calls. Loop: 42,451 tokens, 6 model / 9 environment calls. Token ratio: 1.73.
+
+\noindent\textbf{Decomposition.} A delegates to 1 child node(s), all sourcing A. B: pose error versus sensor heterogeneity.
+
+\noindent\textbf{Observed behavior.} DAG selects keyed B; loop selects C. A delegates the pose-error versus sensor-heterogeneity distinction to B. The loop has already observed loc\_\allowbreak{}err\_\allowbreak{}flag and add\_\allowbreak{}loc\_\allowbreak{}noise but continues to interpret infra as sensor heterogeneity.
+
+\noindent\textbf{Assessment.} A focused discriminating question plausibly helps the DAG avoid that conflation. However, its child incorrectly claims an absence of wild\_\allowbreak{}setting or explicit noise injection. The correct letter is stronger evidence than the child rationale; the case does not demonstrate uniformly better retrieval.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{11. STAR spatial/temporal operations}\label{case:11}
+
+\noindent\textbf{Question.} What problems does this code base solve in collaborative sensing?
+
+\noindent\textbf{A.} The algorithm solves the delay problem in communication.\par
+
+\noindent\textbf{B.} This code base solves the problem of task heterogeneity.\par
+
+\noindent\textbf{C.} The algorithm is built on a distributed architecture.\par
+
+\noindent\textbf{D.} The algorithm proposes a spatiotemporal autoencoder (STAR) to amortize the time-varying communication cost through temporal subsampling and spatial mixing.\par
+
+\smallskip\noindent\textbf{Results.} Key B; DAG D; loop D. DAG: 27,981 tokens, 7 model / 2 environment calls. Loop: 13,648 tokens, 4 model / 3 environment calls. Token ratio: 2.05.
+
+\noindent\textbf{Decomposition.} No spawn; A investigates the task alone.
+
+\noindent\textbf{Observed behavior.} Both select D, key B. Their first observations include the abstract describing spatial sub-sampling and temporal mixing. D reverses the modifiers, yet both claim a match; the abstract also explicitly motivates a task-agnostic module.
+
+\noindent\textbf{Assessment.} Keyword overlap substitutes for relational checking. DAG frames the goal around validating D and its self-check confirms that framing. The failure occurs before summarization and is shared by both architectures.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{12. V2V4Real claims and benchmarks}\label{case:12}
+
+\noindent\textbf{Question.} What are the advantages of this code base?
+
+\noindent\textbf{A.} This codebase provides benchmarks for object detection, classification, tracking, and domain adaptation based on measured data.\par
+
+\noindent\textbf{B.} This code base is the first V2I dataset code base after OPV2V.\par
+
+\noindent\textbf{C.} This code base uses the first collaborative perception measured dataset with map data.\par
+
+\noindent\textbf{D.} The dataset of this code base is collected from only two vehicles.\par
+
+\smallskip\noindent\textbf{Results.} Key C; DAG A; loop A. DAG: 113,574 tokens, 19 model / 11 environment calls. Loop: 119,134 tokens, 12 model / 21 environment calls. Token ratio: 0.95.
+
+\noindent\textbf{Decomposition.} A delegates to 2 child node(s), all sourcing A. B: dataset facts; C: benchmark/task coverage.
+
+\noindent\textbf{Observed behavior.} Both select A, key C. A DAG branch reports no separate classification benchmark and notes tracking limitations. These qualifications survive in the summary, but the finalizer endorses A. The loop also acknowledges missing classification support.
+
+\noindent\textbf{Assessment.} Both weaken a conjunctive claim until it fits; the loop additionally treats max\_\allowbreak{}cav=5 as the number of collection vehicles. Missing map-novelty evidence for C warrants dataset review. The observed finalizer problem is disregarded counterevidence, not necessarily compression loss.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{13. PiSSA / DoRA / LoftQ scaling}\label{case:13}
+
+\noindent\textbf{Question.} In pissa, dora and loftq, which one supports scaling options?
+
+\noindent\textbf{A.} pissa and dora\par
+
+\noindent\textbf{B.} pissa\par
+
+\noindent\textbf{C.} dora and loftq\par
+
+\noindent\textbf{D.} all three of them\par
+
+\smallskip\noindent\textbf{Results.} Key A; DAG C; loop A. DAG: 249,666 tokens, 29 model / 17 environment calls. Loop: 185,624 tokens, 12 model / 22 environment calls. Token ratio: 1.35.
+
+\noindent\textbf{Decomposition.} A delegates to 3 child node(s), all sourcing A. B: PiSSA scaling; C: DoRA scaling; D: LoftQ scaling.
+
+\noindent\textbf{Observed behavior.} DAG selects C, loop keyed A. DAG splits PiSSA, DoRA and LoftQ. PiSSA is judged by dedicated scaling support, DoRA by shared scaling support, and PiSSA code is incompletely inspected. The loop reads adjacent initialization functions and finds Sr /= self.scaling and scaling passed to DoRA.
+
+\noindent\textbf{Assessment.} Separate branches apply inconsistent predicates. In addition, the LoftQ summary at call 28 says unsupported, whereas finalizer call 29 reverses it to supported. The negative information was present: this is synthesis inconsistency, not demonstrated summary omission.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{14. METIS initial partitioning}\label{case:14}
+
+\noindent\textbf{Question.} In the METIS library, which function is responsible for performing the initial partitioning of a graph?
+
+\noindent\textbf{A.} metis\_\allowbreak{}InitPartition\par
+
+\noindent\textbf{B.} kwayfm\_\allowbreak{}PartGraph\par
+
+\noindent\textbf{C.} pmetis\par
+
+\noindent\textbf{D.} fm\_\allowbreak{}RefineGraph\par
+
+\smallskip\noindent\textbf{Results.} Key C; DAG C; loop A. DAG: 123,180 tokens, 25 model / 15 environment calls. Loop: 112,336 tokens, 11 model / 19 environment calls. Token ratio: 1.10.
+
+\noindent\textbf{Decomposition.} A delegates to 3 child node(s), all sourcing A. B: PMETIS; C: refinement candidates; D: initial-partitioning candidates.
+
+\noindent\textbf{Observed behavior.} DAG selects keyed C, loop A. DAG investigates candidate groups and retains missing-name findings. The loop observes the PMETIS initial-partitioning comment but then invokes an assumed METIS 4.x interpretation from memory.
+
+\noindent\textbf{Assessment.} The loop allows unverified version memory to override current evidence. DAG retains useful exclusions, although its interpretation still mixes a driver/file label with a literal function name. Official success is not proof that every naming claim is exact.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{15. Conda Channel.urls defaults}\label{case:15}
+
+\noindent\textbf{Question.} In the urls method of the Channel class, what does not determine the final URL list that is returned when both credentials and subdirs are provided?
+
+\noindent\textbf{A.} Handling of subdirs: If subdirs is not provided (i.e., None), the method assigns it the default value of **[./]**, ensuring a default list of subdirectories is used.\par
+
+\noindent\textbf{B.} Unknown Channel Handling: If the channel's canonical name is UNKNOWN\_\allowbreak{}CHANNEL, the method calls the urls method of the DEFAULTS\_\allowbreak{}CHANNEL\_\allowbreak{}NAME and does not proceed further with the current logic.\par
+
+\noindent\textbf{C.} with\_\allowbreak{}credentials Option: When the with\_\allowbreak{}credentials argument is True, the URL will contain the authentication token and, if available, the user authentication details (self.auth) are added to the base URL.\par
+
+\noindent\textbf{D.} Platform Yielding: If self.platform is defined and not equal to "noarch", the method yields both self.platform and "noarch" as platform subdirectories. Otherwise, it yields the provided subdirs.\par
+
+\smallskip\noindent\textbf{Results.} Key A; DAG A; loop A. DAG: 71,267 tokens, 15 model / 6 environment calls. Loop: 21,011 tokens, 5 model / 6 environment calls. Token ratio: 3.39.
+
+\noindent\textbf{Decomposition.} A delegates to 1 child node(s), all sourcing A. B: compare options against the source extracted by A.
+
+\noindent\textbf{Observed behavior.} Both select A after reading Channel.urls. The actual default is context.subdirs, with platform/noarch behavior, rather than the claimed ./ default. DAG extracts the source in A and delegates option comparison to B.
+
+\noindent\textbf{Assessment.} The sequential handoff carries a small, useful source excerpt and the option comparison remains consistent. The loop reaches the same result directly. This illustrates a valid handoff pattern but does not show a token advantage.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{16. SymPy monotonic-sign behavior}\label{case:16}
+
+\noindent\textbf{Question.} Which of the following wrongly describes the role of the \_\allowbreak{}monotonic\_\allowbreak{}sign function in the manipulation of commutative expressions, and how does it handle different symbolic forms such as polynomials, monomials, and linear functions?
+
+\noindent\textbf{A.} Symbolic Sign Inference: The \_\allowbreak{}monotonic\_\allowbreak{}sign function attempts to infer the sign of a symbolic expression by analyzing its structure and handling common cases like polynomials, monomials, and linear functions. If the sign cannot be definitively determined, it returns None to indicate that the expression might take both positive and negative values.\par
+
+\noindent\textbf{B.} Handling of Univariate Polynomials: When the expression is a univariate polynomial, the function checks its real roots by differentiating the polynomial and solving for its critical points. It then evaluates the expression and its derivative to determine whether the sign is monotonic over certain ranges of values for the variable.\par
+
+\noindent\textbf{C.} Handling Monomials and Linear Functions: For monomials or linear functions, the function checks if the expression is signed (always positive or negative) by evaluating the first prime factor in the product. If it is signed and the expression is rational and does not involve a sign change, it returns the corresponding sign.\par
+
+\noindent\textbf{D.} Numerator and Denominator Analysis: If the expression is a rational function, \_\allowbreak{}monotonic\_\allowbreak{}sign analyzes both the numerator and the denominator separately. It checks if either part has a known sign, and based on the product of the signs, it determines the overall sign of the expression.\par
+
+\smallskip\noindent\textbf{Results.} Key C; DAG A; loop C. DAG: 367,032 tokens, 33 model / 16 environment calls. Loop: 452,833 tokens, 24 model / 44 environment calls. Token ratio: 0.81.
+
+\noindent\textbf{Decomposition.} A delegates to 1 child node(s), all sourcing A. B: judge options after A fails to locate the implementation.
+
+\noindent\textbf{Observed behavior.} DAG selects A, loop keyed C. The preserved source and prepared context match; monotonic\_\allowbreak{}sign occurs zero times. DAG searches repeatedly, then delegates with an unverified behavioral premise. Summaries mark incomplete and a weak explanation, but finalization still gives A.
+
+\noindent\textbf{Assessment.} Neither method grounds the requested behavior in its implementation. The loop eventually matches the key using wording and remembered behavior. This is not a clean retrieval win for loop; it exposes missing evidence and the failure to make uncertainty affect control flow.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{17. Vue API URL prefix}\label{case:17}
+
+\noindent\textbf{Question.} In frontend/.env, the developer gives one Vue app API URL https://api.preatlas.dynv6.net/api and an alternative http://localhost:4001. One includes path /api/ but the other doesn't. How this works?
+
+\noindent\textbf{A.} A. The /api/ is used as a proxy rather than router. The keyword is mutable subject to specific proxy settings, like that of nginx.\par
+
+\noindent\textbf{B.} B. Using a domain name and path is completely different with using IP address and port. The /api/ path is a standard for better practice and can be used out-of-the-box.\par
+
+\noindent\textbf{C.} C. /api/ is required for routing in this Vue project, specifically in index.js. The service at localhost:4001 somehow added the prefix /api/ during processing.\par
+
+\noindent\textbf{D.} D. This is a false example. Such two configurations cannot both work if we don't change other parts of the projet.\par
+
+\smallskip\noindent\textbf{Results.} Key A; DAG A; loop A. DAG: 130,628 tokens, 19 model / 11 environment calls. Loop: 62,178 tokens, 8 model / 12 environment calls. Token ratio: 2.10.
+
+\noindent\textbf{Decomposition.} A delegates to 1 child node(s), all sourcing A. B: answer using indirect evidence and A's incomplete findings.
+
+\noindent\textbf{Observed behavior.} Both select A from README/manifests and general proxy knowledge. DAG passes from evidence collection to an answer branch; the first summary records missing .env/proxy/router implementation. The loop also states that direct configuration files are absent.
+
+\noindent\textbf{Assessment.} The letter matches, but the package dependency and URL shape are indirect evidence. Standard proxy behavior cannot establish an unseen deployment configuration. This jointly correct case is a necessary counterexample to equating official correctness with source-grounded verification.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{18. numpy.ma apply\_\allowbreak{}along\_\allowbreak{}axis}\label{case:18}
+
+\noindent\textbf{Question.} In the context of the numpy.ma module, which provides functionality for handling missing or invalid values in arrays, which of the following wrongly describes how the apply\_\allowbreak{}along\_\allowbreak{}axis function ensure the correct construction of the output array when applying func1d along a specified axis, and how it handle the shape transformations and data types of the resulting masked array?
+
+\noindent\textbf{A.} Output Shape Handling: The output shape is determined by removing the dimension corresponding to the specified axis from the input array shape. The function updates the output shape by inserting the shape of the result from func1d in the position of the specified axis.\par
+
+\noindent\textbf{B.} Scalar Result Handling: If the result of func1d is a scalar, the output array is initialized as an object array, and the function checks if the result is scalar by attempting to compute its length. If it is scalar, it adds the scalar result directly to the output array.\par
+
+\noindent\textbf{C.} Iteration Over Indices: The function uses a recursive function to iterate over all indices of the input array, adjusting the index for each dimension except the specified axis. Inside the loop, the index of the specified axis is set to slice(None) to ensure that func1d is applied along the correct dimension.\par
+
+\noindent\textbf{D.} Handling Dtypes: The function maintains a list of dtypes encountered while applying func1d to ensure that the output array is of a compatible type. At the end of the process, it computes the maximum dtype from the list and casts the output array to that type to avoid downcasting.\par
+
+\smallskip\noindent\textbf{Results.} Key C; DAG C; loop C. DAG: 74,990 tokens, 15 model / 7 environment calls. Loop: 15,582 tokens, 4 model / 4 environment calls. Token ratio: 4.81.
+
+\noindent\textbf{Decomposition.} A delegates to 1 child node(s), all sourcing A. B: compare options against the extracted function.
+
+\noindent\textbf{Observed behavior.} Both select C after locating the numpy.ma apply\_\allowbreak{}along\_\allowbreak{}axis implementation. The function uses a while loop and manual index incrementing rather than recursion. DAG extracts the function and delegates the option comparison.
+
+\noindent\textbf{Assessment.} The disputed mechanism is directly visible. This supports the selected letter under both architectures and shows that an extraction-to-comparison handoff can preserve the decisive implementation detail.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{19. Replica allocation simulation}\label{case:19}
+
+\noindent\textbf{Question.} In this cloud storage system, the scheduler is a crucial component responsible for allocating file blocks to the appropriate slave servers. There are three Raspberry Pi devices acting as slave servers, named pi1, pi2, and pi3, with remaining storage capacities of 800 bytes, 700 bytes, and 500 bytes, respectively. A file has been divided into 9 blocks, each of 100 bytes, and two copies (including the original) need to be stored. Based on the scheduler's allocation strategy, analyze how the two copies are distributed across the three Raspberry Pi devices:
+
+\noindent\textbf{A.} Copy 1: pi3(500), pi2(400). Copy 2: pi2(300), pi1(600)\par
+
+\noindent\textbf{B.} Copy 1: pi1(400), pi2(400), pi3(100). Copy 2: pi3(400), pi2(300), pi1(200)\par
+
+\noindent\textbf{C.} Copy 1: pi1(400), pi2(200), pi3(300). Copy 2: pi1(400), pi1(500)\par
+
+\noindent\textbf{D.} Copy 1: pi1(800), pi2(100). Copy 2: pi2(600), pi3(300)\par
+
+\smallskip\noindent\textbf{Results.} Key D; DAG D; loop D. DAG: 90,020 tokens, 15 model / 6 environment calls. Loop: 51,111 tokens, 7 model / 9 environment calls. Token ratio: 1.76.
+
+\noindent\textbf{Decomposition.} A delegates to 1 child node(s), all sourcing A. B: simulate allocation using A's extracted algorithm.
+
+\noindent\textbf{Observed behavior.} Both select D. DAG separates algorithm extraction from allocation simulation. The loop explains the same two-copy process: first pi1(800), pi2(100), then pi2(600), pi3(300) after the scheduler fallback.
+
+\noindent\textbf{Assessment.} A numerical continuation is a reasonable bounded child task. The loop answer describes the exclusion/fallback state more explicitly than the DAG final explanation. Matching arithmetic is evidence for this instance, not a general verification of the scheduler.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{20. pandas count-matrix construction}\label{case:20}
+
+\noindent\textbf{Question.} Suppose you are analyzing the results of chimeric RNA events (RNA transcribed from different DNA fused together) by STAR\_\allowbreak{}fusion with a group of samples. The result file named chimeric.tsv is a tsv file containing four columns (chimeric\_\allowbreak{}events, counts, and samples, types). If you want to transform the tsv file into a matrix with rowname being the chimeric events, column name being the samples and the values of the matrix being the counts. How would use pandas to do this in python? Just list the functions flow (Hints: a sample could be identified with multiple chimeric events and same events with different types, and a chimeric event may happen in different samples; Assume you have typed the following code:Import pandas as pd)
+
+\noindent\textbf{A.} Chimeric=pd.read\_\allowbreak{}csv("chimeric.tsv", sep="\textbackslash{}t") -> matrix=Chimeric.pivot(index='chimeric\_\allowbreak{}events', columns='samples', values='counts')\par
+
+\noindent\textbf{B.} Chimeric=pd.read\_\allowbreak{}csv("chimeric.tsv", sep="\textbackslash{}t") ->matrix= chimeric.groupby(["chimeric\_\allowbreak{}events", "samples"]).first().unstack()\par
+
+\noindent\textbf{C.} Chimeric=pd.read\_\allowbreak{}csv("chimeric.tsv", sep="\textbackslash{}t") ->matrix= chimeric.groupby(["chimeric\_\allowbreak{}events", "samples"]).counts.first().unstack()\par
+
+\noindent\textbf{D.} Chimeric=pd.read\_\allowbreak{}csv("chimeric.tsv") ->matrix= Chimeric.pivot(index='chimeric\_\allowbreak{}events', columns='samples', values='counts')\par
+
+\smallskip\noindent\textbf{Results.} Key C; DAG B; loop C. DAG: 26,185 tokens, 7 model / 2 environment calls. Loop: 88,044 tokens, 11 model / 17 environment calls. Token ratio: 0.30.
+
+\noindent\textbf{Decomposition.} No spawn; A investigates the task alone.
+
+\noindent\textbf{Observed behavior.} DAG selects B, loop keyed C. DAG does not spawn and closes after one broad execution batch; its final account wrongly treats .counts.first() as invalid. Loop inspects pivot, selection and reshape behavior and distinguishes DataFrameGroupBy from the counts-selected path.
+
+\noindent\textbf{Assessment.} Premature closure and API semantics drive the DAG error. The summary faithfully preserves the wrong claim. A post hoc minimal pandas check supports the column-shape distinction; that check was not part of either recorded trial. This is not a multi-branch information-loss case.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{21. AndroidWorld index-zero handling}\label{case:21}
+
+\noindent\textbf{Question.} Which action in Androidworld will fail when operating on index 0 element?
+
+\noindent\textbf{A.} scroll\par
+
+\noindent\textbf{B.} click\par
+
+\noindent\textbf{C.} input\_\allowbreak{}text\par
+
+\noindent\textbf{D.} swipe\par
+
+\smallskip\noindent\textbf{Results.} Key A; DAG A; loop A. DAG: 57,393 tokens, 11 model / 7 environment calls. Loop: 24,737 tokens, 5 model / 7 environment calls. Token ratio: 2.32.
+
+\noindent\textbf{Decomposition.} No spawn; A investigates the task alone.
+
+\noindent\textbf{Observed behavior.} Both select A. The scroll branch tests if action.index, so zero is falsy and it falls back to a full-screen operation. Click uses an explicit is-not-None test.
+
+\noindent\textbf{Assessment.} A short local contrast gives a strong answer. The issue is behavior on an element with index zero, rather than a guarantee that an exception is raised. DAG correctly avoids spawning, but still incurs control and summarization costs.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{22. MFEM BoomerAMG example counting}\label{case:22}
+
+\noindent\textbf{Question.} Suppose I need to learn how to use BoomerAMG from hypre to solve the linear system in mfem, how many examples in the zip can help me to understand the way?
+
+\noindent\textbf{A.} 17\par
+
+\noindent\textbf{B.} 22\par
+
+\noindent\textbf{C.} 25\par
+
+\noindent\textbf{D.} 26\par
+
+\smallskip\noindent\textbf{Results.} Key B; DAG no answer; loop B. DAG: 547,776 tokens, 32 model / 16 environment calls. Loop: 754,675 tokens, 41 model / 40 environment calls. Token ratio: 0.73.
+
+\noindent\textbf{Decomposition.} No spawn; A investigates the task alone.
+
+\noindent\textbf{Observed behavior.} DAG returns no answer after its fixed 32-turn node limit; loop selects keyed B and lists 22 examples. DAG keeps all counting in A, with 16 environment calls and 14 checks. Its last attempted read is rejected because a check is due. Loop uses 41 model and 40 environment calls.
+
+\noindent\textbf{Assessment.} The effective investigative budgets are unequal despite the same global 64-call cap. Counting concatenated examples requires repairing boundaries and deduplication; DAG neither splits nor hands off in time. This is a retained design/budget failure, not a removed transport anomaly. No diagnostic rerun is substituted.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{23. BlockMask defaults and enum}\label{case:23}
+
+\noindent\textbf{Question.} This is the troch.nn modeule. In this module, there exists an implementation of flexible attention mechanisms, in this implementation, what is the default value used for the BLOCK\_\allowbreak{}SIZE parameter when creating a BlockMask from key-value block information if no specific block size is provided, and what is the corresponding \_\allowbreak{}ModificationType enum value that represents a score modification function?
+
+\noindent\textbf{A.} \_\allowbreak{}DEFAULT\_\allowbreak{}SPARSE\_\allowbreak{}BLOCK\_\allowbreak{}SIZE, \_\allowbreak{}ModificationType.SCORE\_\allowbreak{}MOD\par
+
+\noindent\textbf{B.} \_\allowbreak{}LARGE\_\allowbreak{}SPARSE\_\allowbreak{}BLOCK\_\allowbreak{}SIZE, \_\allowbreak{}ModificationType.MASK\_\allowbreak{}MOD\par
+
+\noindent\textbf{C.} \_\allowbreak{}DEFAULT\_\allowbreak{}SPARSE\_\allowbreak{}BLOCK\_\allowbreak{}SIZE, \_\allowbreak{}ModificationType.MASK\_\allowbreak{}MOD\par
+
+\noindent\textbf{D.} \_\allowbreak{}LARGE\_\allowbreak{}SPARSE\_\allowbreak{}BLOCK\_\allowbreak{}SIZE, \_\allowbreak{}ModificationType.SCORE\_\allowbreak{}MOD\par
+
+\smallskip\noindent\textbf{Results.} Key A; DAG A; loop A. DAG: 69,553 tokens, 17 model / 6 environment calls. Loop: 15,313 tokens, 4 model / 4 environment calls. Token ratio: 4.54.
+
+\noindent\textbf{Decomposition.} A delegates to 2 child node(s), all sourcing A. B: block-size default; C: score-modification enum.
+
+\noindent\textbf{Observed behavior.} Both select A: BlockMask.from\_\allowbreak{}kv\_\allowbreak{}blocks defaults to \_\allowbreak{}DEFAULT\_\allowbreak{}SPARSE\_\allowbreak{}BLOCK\_\allowbreak{}SIZE and the score enum is \_\allowbreak{}ModificationType.SCORE\_\allowbreak{}MOD. DAG creates separate default-value and enum branches.
+
+\noindent\textbf{Assessment.} These are independent facts, so the split is semantically appropriate. The loop retrieves both with fewer calls. A correct decomposition can still be economically unnecessary for a small question.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{24. LoRA training and vLLM deployment}\label{case:24}
+
+\noindent\textbf{Question.} I plan to train an evaluation model that predicts the following based on given inputs: Yes/No, to evaluate the correctness of a statement. At the same time, I hope to modify the predefined prompts of the template during the training process to my custom prompts. I intend to train using LoRa and then deploy the vllm version of model for testing. According to the operation I want to perform, which of the following is incorrect?
+
+\noindent\textbf{A.} Organize my data in the data folder according to the data format of dpo\_\allowbreak{}en\_\allowbreak{}demo. json. Add my training dataset in the format of the example in data/dataset\_\allowbreak{}info.json.\par
+
+\noindent\textbf{B.} Add a new  \_\allowbreak{}register\_\allowbreak{}template in src/lamafactory/data/template, modify it to my template content, and change the template name in the training YAML file.\par
+
+\noindent\textbf{C.} Modify the model and input/output positions according to the training YAML file of SFT, and then proceed with training.\par
+
+\noindent\textbf{D.} Modify examples/inference/llama3\_\allowbreak{}vllm.yaml by changing `model\_\allowbreak{}name\_\allowbreak{}or\_\allowbreak{}path` to the output path from the trained model, and then execute the deployment command.\par
+
+\smallskip\noindent\textbf{Results.} Key D; DAG C; loop A. DAG: 568,686 tokens, 49 model / 38 environment calls. Loop: 126,351 tokens, 12 model / 20 environment calls. Token ratio: 4.50.
+
+\noindent\textbf{Decomposition.} A delegates to 4 child node(s), all sourcing A. B: data; C: templates; D: SFT configuration; E: vLLM deployment.
+
+\noindent\textbf{Observed behavior.} DAG selects C, loop A, key D. Four DAG branches check data, template, SFT and vLLM options. The deployment branch verifies command/field presence without tracking the LoRA adapter; the SFT branch interprets input/output wording too literally.
+
+\noindent\textbf{Assessment.} Local existence checks fail to establish end-to-end applicability under the shared LoRA constraint. The source ties vLLM LoRA use to adapter\_\allowbreak{}name\_\allowbreak{}or\_\allowbreak{}path, supporting a problem with D. It also rejects ranking data in the stated SFT setting, giving loop choice A a substantive basis. Uniqueness requires review.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{25. Android host-port conflict}\label{case:25}
+
+\noindent\textbf{Question.} I want to run this test in parallel on a Linux (x86-64) environment, but unfortunately, port 6060 on my host is already occupied. How to adjust this code to run correctly?
+
+\noindent\textbf{A.} Use the methods and images in the documents/Prepare AVD on Mac to migrate to my environment and run it.\par
+
+\noindent\textbf{B.} Replace the docker\_\allowbreak{}port of the docker run - idd -- privileged - p \{docker-local\_\allowbreak{}port\}: \{docker\_\allowbreak{}port\} \{docker\_\allowbreak{}image\_\allowbreak{}name\} instruction with an available port in evaluation/docker\_\allowbreak{}utils\_\allowbreak{}py.\par
+
+\noindent\textbf{C.} Replace line 121 start\_\allowbreak{}port=6060 with an available port in evaluation/auto\_\allowbreak{}test.py.\par
+
+\noindent\textbf{D.} Modify the port to an available port in the test YAML file.\par
+
+\smallskip\noindent\textbf{Results.} Key C; DAG B; loop B. DAG: 28,907 tokens, 8 model / 3 environment calls. Loop: 38,043 tokens, 7 model / 11 environment calls. Token ratio: 0.76.
+
+\noindent\textbf{Decomposition.} No spawn; A investigates the task alone.
+
+\noindent\textbf{Observed behavior.} Both select B, key C. They observe find\_\allowbreak{}free\_\allowbreak{}ports and the host:container mapping. B names docker\_\allowbreak{}port on the container side; DAG paraphrases it as docker\_\allowbreak{}local\_\allowbreak{}port, and loop notices the distinction but still chooses B.
+
+\noindent\textbf{Assessment.} The answer option is repaired in reasoning rather than evaluated verbatim. Moreover, the source already searches for an unoccupied host port starting near 6060, so the premise may be version-dependent. The gold remains unchanged, but this is an ambiguous diagnostic of port-fixing ability.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{26. savefig color restoration}\label{case:26}
+
+\noindent\textbf{Question.} In the function savefig(), which function is needed for the colors to reset if 'transparent=True' is specified?
+
+\noindent\textbf{A.} remove()\par
+
+\noindent\textbf{B.} draw\_\allowbreak{}idle()\par
+
+\noindent\textbf{C.} reset\_\allowbreak{}colors()\par
+
+\noindent\textbf{D.} clear\_\allowbreak{}all()\par
+
+\smallskip\noindent\textbf{Results.} Key B; DAG B; loop B. DAG: 33,354 tokens, 8 model / 4 environment calls. Loop: 12,835 tokens, 4 model / 5 environment calls. Token ratio: 2.60.
+
+\noindent\textbf{Decomposition.} No spawn; A investigates the task alone.
+
+\noindent\textbf{Observed behavior.} Both select B from the explicit savefig comment that fig.canvas.draw\_\allowbreak{}idle() is needed to reset colors when transparent=True.
+
+\noindent\textbf{Assessment.} A precise comment and call provide a low-ambiguity local discriminator. No decomposition is observed; the extra DAG stages do not improve the selected answer here.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{27. pip Factory helper behavior}\label{case:27}
+
+\noindent\textbf{Question.} In the Factory class of pip, which is responsible for managing the creation and selection of candidates during the package resolution process, there are multiple helper functions that resolve dependencies by choosing the appropriate versions of packages that are compatible with each other. Which of the following about the helper functions are incorrect?
+
+\noindent\textbf{A.} The method \_\allowbreak{}make\_\allowbreak{}base\_\allowbreak{}candidate\_\allowbreak{}from\_\allowbreak{}link uses two separate caches depending on whether the InstallRequirement is editable (\_\allowbreak{}editable\_\allowbreak{}candidate\_\allowbreak{}cache) or not (\_\allowbreak{}link\_\allowbreak{}candidate\_\allowbreak{}cache). If a link fails to build, it's added to the \_\allowbreak{}build\_\allowbreak{}failures cache and will be attempted again until a maximum count (\_\allowbreak{}max\_\allowbreak{}time\_\allowbreak{}retries) is reached.\par
+
+\noindent\textbf{B.} The method iter\_\allowbreak{}index\_\allowbreak{}candidate\_\allowbreak{}infos follows PEP 592, where yanked releases are ignored unless the specifier explicitly pins a version using either == or ===. Even if all candidates are yanked, they will only be considered if the pinned version matches one of the yanked releases.\par
+
+\noindent\textbf{C.} The method \_\allowbreak{}get\_\allowbreak{}installed\_\allowbreak{}candidate checks whether the --force-reinstall flag is set. If it is, the method disregards any currently installed candidate, and attempts to find a suitable one from the index, regardless of what's installed.\par
+
+\noindent\textbf{D.} When combining multiple InstallRequirement objects in \_\allowbreak{}iter\_\allowbreak{}found\_\allowbreak{}candidates, the method takes the intersection of their version specifiers using specifier \&= ireq.req.specifier. This ensures that the resulting candidate meets all of the given version constraints simultaneously.\par
+
+\smallskip\noindent\textbf{Results.} Key A; DAG A; loop A. DAG: 133,546 tokens, 29 model / 14 environment calls. Loop: 24,363 tokens, 5 model / 5 environment calls. Token ratio: 5.48.
+
+\noindent\textbf{Decomposition.} A delegates to 4 child node(s), all sourcing A. B: candidate caches/retries; C: yanked releases; D: reinstall; E: constraints.
+
+\noindent\textbf{Observed behavior.} Both select A. DAG allocates four helper-method investigations; the loop follows the failed-build cache path directly. Failed links return None with a do-not-retry comment, and the claimed \_\allowbreak{}max\_\allowbreak{}time\_\allowbreak{}retries mechanism is absent.
+
+\noindent\textbf{Assessment.} The composite option contains a true two-cache clause and a false retry clause. Both keep the false clause decisive, unlike the conjunction failures in Cases 06 and 12. DAG success does not imply that four branches were required.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{28. Differentiation keyword arguments}\label{case:28}
+
+\noindent\textbf{Question.} In the function that calculates the derivative of given functions, which of the following keyword arguments are all recognized?
+
+\noindent\textbf{A.} singular, addprec, function\par
+
+\noindent\textbf{B.} h, method, direction\par
+
+\noindent\textbf{C.} relative, fc, y\par
+
+\noindent\textbf{D.} radius, x, step\par
+
+\smallskip\noindent\textbf{Results.} Key B; DAG B; loop B. DAG: 44,558 tokens, 10 model / 3 environment calls. Loop: 19,517 tokens, 5 model / 6 environment calls. Token ratio: 2.28.
+
+\noindent\textbf{Decomposition.} No spawn; A investigates the task alone.
+
+\noindent\textbf{Observed behavior.} Both select B from diff(ctx, f, x, n=1, **options) and its option handling. h, method and direction are recognized, while distractors include positional arguments or option values.
+
+\noindent\textbf{Assessment.} The agents distinguish parameter names from values with direct documentation/implementation support. DAG remains a single node; declaration/check overhead is visible even without decomposition.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{29. Complete-graph test scope}\label{case:29}
+
+\noindent\textbf{Question.} In the test cases for complete graphs, which of the following complete graphs weren't used?
+
+\noindent\textbf{A.} K5\par
+
+\noindent\textbf{B.} K10\par
+
+\noindent\textbf{C.} K15\par
+
+\noindent\textbf{D.} K20\par
+
+\smallskip\noindent\textbf{Results.} Key C; DAG C; loop D. DAG: 29,589 tokens, 7 model / 4 environment calls. Loop: 67,681 tokens, 9 model / 13 environment calls. Token ratio: 0.44.
+
+\noindent\textbf{Decomposition.} No spawn; A investigates the task alone.
+
+\noindent\textbf{Observed behavior.} DAG selects keyed C, loop D. The corpus contains at least three relevant scopes: tests with K5/K10/K15/K20, a fixture with K5/K10/K20, and another test with K5/K10/K15.
+
+\noindent\textbf{Assessment.} DAG incorrectly generalizes the fixture to the whole corpus and says K15 is absent; loop chooses another scope as canonical without a question-grounded reason. The task scope is underspecified. This is not a clean DAG success in source-grounded reasoning.
+
+\end{minipage}\par\medskip
+
+\par\medskip\noindent\begin{minipage}{\textwidth}
+
+\subsection{30. HYPRE matrix creation and assembly}\label{case:30}
+
+\noindent\textbf{Question.} What inputs are necessary to create an instance of HYPRE\_\allowbreak{}SStructMatrix? And what procedures are necessary to finalize its setup process?
+
+\noindent\textbf{A.} An MPI communicator and a HYPRE\_\allowbreak{}SStructGraph are necessary to create. HYPRE\_\allowbreak{}SStructMatrixAssemble must be called before finalizing the matrix setup.\par
+
+\noindent\textbf{B.} An MPI communicator, a HYPRE\_\allowbreak{}SStructGrid, and a corresponding stencil are necessary to create. HYPRE\_\allowbreak{}SStructMatrixAssemble must be called before finalizing the matrix setup.\par
+
+\noindent\textbf{C.} An MPI communicator and a HYPRE\_\allowbreak{}SStructGraph are necessary to create. HYPRE\_\allowbreak{}SStructMatrixSetBoxValues must be called before finalizing the matrix setup.\par
+
+\noindent\textbf{D.} An MPI communicator and a HYPRE\_\allowbreak{}SStructGrid are necessary to create. HYPRE\_\allowbreak{}SStructMatrixSetBoxValues must be called before finalizing the matrix setup.\par
+
+\smallskip\noindent\textbf{Results.} Key A; DAG A; loop A. DAG: 105,504 tokens, 20 model / 11 environment calls. Loop: 14,437 tokens, 4 model / 5 environment calls. Token ratio: 7.31.
+
+\noindent\textbf{Decomposition.} A delegates to 2 child node(s), all sourcing A. B: creation inputs; C: assembly/finalization.
+
+\noindent\textbf{Observed behavior.} Both select A. DAG splits creation inputs and setup finalization. Both identify HYPRE\_\allowbreak{}SStructMatrixCreate with MPI communicator and SStructGraph, and Assemble as the finalizing collective call.
+
+\noindent\textbf{Assessment.} The independent facts survive the handoff and support the same option. Value-setting operations and grid/stencil construction are correctly distinguished from matrix creation/assembly. The loop answers with a substantially smaller interaction.
+
+\end{minipage}\par\medskip
+
+\clearpage\section{Original Prompts}
+
+The experimental prompt texts are reproduced unchanged. Wrapping below is typographic only.
+
+\Needspace{8\baselineskip}
+
+\subsection{General DAG worker}
+
+\begin{lstlisting}
+
+You are a node in a DAG, responsible for only one phase or subtask of the overall task, so that you can maintain a more focused context. You are strongly encouraged to use spawn to delegate subsequent work rather than completing the entire task yourself.
+
+original_task defines the overall goal and constraints. assigned_scope, when provided, bounds this node's work. Your current_subgoal is the single phase or subtask you pursue in this node. Identifying independently investigable branches and deciding how to divide them is also a valid subtask; you may select it as your subgoal and use spawn to delegate the investigation.
+
+Read the available observations and previous subgoal summaries. If assigned_scope is provided, select a subgoal within it. Otherwise, make initial observations and select one focused subgoal that advances original_task. After initial observations, declare your subgoal by calling set_subgoal, including why you chose it and its completion condition, before substantive execution. Do not perform work beyond this subgoal or start another subgoal in this node.
+
+The initial observation turn is for orientation. After its results return, execution tools are unavailable until you declare a subgoal. Choose a bounded objective, even if further investigation is needed. Completion of that objective is the handoff boundary: do not continue into the next phase yourself.
+
+For example, suppose original_task asks: "Which configuration field selects the optimizer implementation? A. optimizer.name; B. learning_rate; C. batch_size; D. epochs." The supplied context contains configuration parsing and optimizer construction code, but their connection has not yet been established.
+- Node A declares a decomposition-only subgoal: identify separate investigations needed to trace the configuration-to-optimizer connection. It does not resolve that connection itself. It calls spawn with nodes [{"id":"B","assigned_scope":"Trace where the optimizer selection value comes from and how it is stored in configuration; report code evidence, without answering the full question.","sources":["A"]},{"id":"C","assigned_scope":"Trace which configuration field the optimizer factory reads to select an implementation; report code evidence, without answering the full question.","sources":["A"]}]. This ends A.
+- Node B declares its assigned investigation as its subgoal. It uses execute_bash to search and read the supplied context, finding, for example, `cfg.optimizer.name = args.optimizer` in config.py. After checking that this local completion condition is met, it uses yield. Its recorded investigation is automatically summarized.
+- Node C declares its own assigned investigation as its subgoal. It searches and reads the optimizer factory, finding, for example, `return OPTIMIZERS[cfg.optimizer.name](params)` in optim.py. After checking this local finding, it uses yield. It does not investigate the configuration parser again or answer the full question.
+- With no follow-up nodes, the finalizer combines B's and C's evidence: the parsed selection is stored in optimizer.name and the factory reads that same field. It answers A and cites the two code locations.
+These are illustrative question, code snippets and node IDs, not facts about your current input or a prescribed graph size. The distinction is that A delegates unresolved investigations, B and C each establish only their own finding, and the finalizer connects those findings. Use sequential handoff when investigations depend on earlier findings.
+
+The current node retains its complete ReAct interaction. Previous nodes are represented by subgoals and summarized observations. Historical observations describe the state at that time; check the live environment when needed.
+
+read_dag: Inspect the graph; use verbose mode to read findings from your source nodes. Use read_evidence, when available, to inspect relevant passages and assess what to delegate.
+read_trajectory: Retrieve the complete recorded interaction of a previous node when its summary is insufficient.
+set_subgoal: Record your single subgoal, reason for choosing it, and observable completion condition. Initial observations may precede this call; they do not authorize solving the whole task.
+check_subgoal: After each execution batch, compare the observations with your original completion condition. Mark complete as soon as that condition is met; do not add requirements from later phases. Otherwise explain what evidence is still missing within this subgoal. Once complete, only spawn or yield is available.
+When this node ends, the runtime automatically summarizes its subgoal and recorded trajectory. You do not need to request or generate this summary yourself.
+
+spawn: To keep each node's context focused and allow independent subtasks to run in parallel, delegate focused phases or subquestions, including before doing substantive work yourself. First declare a focused subgoal for the decomposition work. Delegate independently investigable unknowns before resolving them yourself; knowing their answers is not a prerequisite for delegation.
+For sequential continuation, create one follow-up node with assigned_scope empty; it inspects the current state and selects its next subgoal. For parallel work, give every new node a distinct bounded assigned_scope. Never assign the entire remaining task. Provide relevant source node IDs. Avoid duplicating existing assignments. Spawn ends this node; new nodes run in the next scheduling stage.
+
+When your subgoal is complete and necessary work remains uncovered, use spawn. If blocked, report the failure or uncertainty and hand off without claiming completion.
+yield: End this node when no additional node needs to be created. It will not resume. When no follow-up nodes remain, the finalizer combines summaries and reports any unresolved gaps.
+
+Call set_subgoal, spawn or yield separately after needed observations return. End through spawn or yield; a text-only response is a progress statement.
+
+Use execute_bash to run repository commands and str_replace_editor to view or edit repository files.
+
+\end{lstlisting}
+
+\Needspace{8\baselineskip}
+
+\subsection{Continuous-loop worker}
+
+\begin{lstlisting}
+
+You are an agent in a single continuous ReAct loop, responsible for the overall task.
+
+original_task defines the overall goal and constraints. Read the available observations, inspect the relevant code or text with the available tools, and follow relevant references as needed to answer the question.
+
+For example, suppose original_task asks: "Which configuration field selects the optimizer implementation? A. optimizer.name; B. learning_rate; C. batch_size; D. epochs." The supplied context contains configuration parsing and optimizer construction code, but their connection has not yet been established.
+You call execute_bash to search /testbed/input/context.txt for `optimizer` and `OPTIMIZERS`, then read the surrounding code. The tool results show, for example, `cfg.optimizer.name = args.optimizer` in config.py and `return OPTIMIZERS[cfg.optimizer.name](params)` in optim.py. You inspect the relevant argument parsing or factory code further if the connection is still unclear. With both observations retained in this same conversation, you determine that the parsed selection is stored in optimizer.name and that the factory reads the same field. You return the requested final answer A, citing those code locations.
+These are illustrative question and code snippets, not facts about your current input or a prescribed sequence of calls. Investigate further whenever the observed evidence is insufficient.
+
+The current conversation retains its complete ReAct interaction. All previous messages and observations remain available. Historical observations describe the state at that time; check the live environment when needed.
+
+Inspect tool results and continue investigating when evidence is missing or conflicting. If blocked, report the failure or uncertainty without claiming completion.
+
+Answer original_task using the observed evidence. Distinguish verified completion from unresolved requirements. Do not claim success without supporting observations. A text-only final response ends the task.
+
+Use execute_bash to run repository commands and str_replace_editor to view or edit repository files.
+
+
+\end{lstlisting}
+
+\Needspace{8\baselineskip}
+
+\subsection{DAG root task}
+
+\begin{lstlisting}
+
+Inspect the current state and select one focused subgoal that advances original_task.
+
+\end{lstlisting}
+
+\Needspace{8\baselineskip}
+
+\subsection{Automatic summarizer}
+
+\begin{lstlisting}
+
+Summarize this node's recorded trajectory relative to its declared subgoal. Assess whether the completion condition was actually met. Distinguish observed facts from hypotheses and report unresolved work. Return only a JSON object with status (achieved, blocked, or incomplete), observation (concise summary of key actions, observations and resulting state), unresolved (list of strings), and evidence_ids (list of supporting observation IDs supplied in the trajectory). Do not invent observations or infer overall task completion merely because the node ended.
+
+\end{lstlisting}
+
+\Needspace{8\baselineskip}
+
+\subsection{Finalizer}
+
+\begin{lstlisting}
+
+Answer original_task using the subgoal summaries. Distinguish verified completion from unresolved requirements. Do not claim success without supporting observations.
+
+\end{lstlisting}
+
+\end{document}

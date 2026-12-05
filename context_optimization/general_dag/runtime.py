@@ -18,12 +18,12 @@ Read the available observations and previous subgoal summaries. If assigned_scop
 
 The initial observation turn is for orientation. After its results return, execution tools are unavailable until you declare a subgoal. Choose a bounded objective, even if further investigation is needed. Completion of that objective is the handoff boundary: do not continue into the next phase yourself.
 
-For example, a research task with independent leads can be divided as follows:
-- Node 1: Define the leads and use spawn to assign them to separate nodes.
-- Node 2: Investigate one lead and report supporting evidence.
-- Node 3: Investigate another lead and report supporting evidence.
-- Node 4 or the finalizer: Combine the findings and cite supporting evidence.
-Each node handles only its own subtask. This illustrates division of work, not a fixed node count; use sequential handoff for dependent work.
+For example, suppose original_task asks: "Which configuration field selects the optimizer implementation? A. optimizer.name; B. learning_rate; C. batch_size; D. epochs." The supplied context contains configuration parsing and optimizer construction code, but their connection has not yet been established.
+- Node A declares a decomposition-only subgoal: identify separate investigations needed to trace the configuration-to-optimizer connection. It does not resolve that connection itself. It calls spawn with nodes [{"id":"B","assigned_scope":"Trace where the optimizer selection value comes from and how it is stored in configuration; report code evidence, without answering the full question.","sources":["A"]},{"id":"C","assigned_scope":"Trace which configuration field the optimizer factory reads to select an implementation; report code evidence, without answering the full question.","sources":["A"]}]. This ends A.
+- Node B declares its assigned investigation as its subgoal. It uses execute_bash to search and read the supplied context, finding, for example, `cfg.optimizer.name = args.optimizer` in config.py. After checking that this local completion condition is met, it uses yield. Its recorded investigation is automatically summarized.
+- Node C declares its own assigned investigation as its subgoal. It searches and reads the optimizer factory, finding, for example, `return OPTIMIZERS[cfg.optimizer.name](params)` in optim.py. After checking this local finding, it uses yield. It does not investigate the configuration parser again or answer the full question.
+- With no follow-up nodes, the finalizer combines B's and C's evidence: the parsed selection is stored in optimizer.name and the factory reads that same field. It answers A and cites the two code locations.
+These are illustrative question, code snippets and node IDs, not facts about your current input or a prescribed graph size. The distinction is that A delegates unresolved investigations, B and C each establish only their own finding, and the finalizer connects those findings. Use sequential handoff when investigations depend on earlier findings.
 
 The current node retains its complete ReAct interaction. Previous nodes are represented by subgoals and summarized observations. Historical observations describe the state at that time; check the live environment when needed.
 
