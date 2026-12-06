@@ -3,6 +3,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import sys
+import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from context_optimization.experiments.codeqa import experiment as e
 
@@ -13,7 +14,13 @@ def call(name, args=None):
 
 
 def test_exact_frozen_dag_prompts_and_two_original_records():
-    manifest = e.verify()
+    manifest = e.verify_data(e.DATA)
+    frozen = e.HERE / 'results'
+    lock = e.read(frozen / 'prompt.lock.json')
+    for name, expected in lock['prompt_sha256'].items():
+        text = (frozen / 'prompts' / (name + '.txt')).read_text(encoding='utf-8')
+        assert e.hashlib.sha256(text.encode()).hexdigest() == expected
+    assert e.digest(frozen / 'source_snapshot/context_optimization/general_dag/runtime.py') == lock['original_dag_runtime_sha256']
     assert len(manifest['records']) >= 2
     assert [r['id'] for r in manifest['records'][:2]] == ['66f57379821e116aacb33b7a', '66fa788abb02136c067c6d75']
     assert (e.HERE / 'prompts/dag_worker.txt').read_text(encoding='utf-8') == e.dag.WORKER_PROMPT
@@ -24,6 +31,12 @@ def test_exact_frozen_dag_prompts_and_two_original_records():
         assert {p.name for p in public.iterdir()} == {'context.txt', 'question.json'}
         assert 'answer' not in e.read(public / 'question.json')
         assert record['id'] not in manifest['excluded_known_diagnostic_ids']
+
+
+def test_original_experiment_lock_rejects_current_retrieval_runtime():
+    # Keep the original experiment frozen rather than relabeling it as a new run.
+    with pytest.raises(RuntimeError, match='Frozen prompt changed: dag_worker'):
+        e.verify()
 
 
 def test_loop_full_history_without_dag_or_summary_tools():
@@ -92,7 +105,7 @@ def test_auth_error_is_infrastructure_failure_not_wrong_answer():
 
 def test_task_and_environment_tools_identical_between_arms():
     config = e.read(e.HERE / 'config.json')
-    case = e.verify()['records'][0]['case']
+    case = e.verify_data(e.DATA)['records'][0]['case']
     first = {}
     for arm in ('loop', 'general_dag'):
         def model(messages, tools):

@@ -2,7 +2,7 @@
 
 `runtime.py` is the current implementation, including the worker prompt,
 `set_subgoal`, `check_subgoal`, automatic end-of-node summaries, archived
-trajectories and `read_trajectory`. `demo.py` uses this implementation directly.
+trajectories and `read_dag`. `demo.py` uses this implementation directly.
 There is no separate active implementation in the handoff experiment directory.
 
 `build(environment_tools, execute)` binds task tools and returns a configured
@@ -21,6 +21,18 @@ Ended nodes publish compact subgoal summaries. Active nodes retain full interact
 and may expand previous-stage trajectories. Nodes execute serially behind stage
 barriers; independent scopes do not imply actual parallel execution. `sources`
 contains existing node IDs, never evidence IDs or future sibling IDs.
+
+`read_dag()` returns graph metadata and every available archived summary.
+`read_dag(node_ids=[...])` selects archived nodes and returns their summaries and
+complete trajectories. `read_dag(verbose=True)` expands all available archives;
+combining both arguments expands only the selected nodes. Workers can retrieve
+only previous-stage archives, including nodes outside their `sources` list.
+
+The finalizer starts with all archived summaries and can call only `read_dag`
+before answering. Each retrieval response is appended to its conversation; it
+cannot execute environment tools or create new nodes. Its model calls share the
+outer request budget and its loop is bounded by `max_turns`. This replaces the
+separate `read_trajectory` tool; the finalizer is no longer a single text-only call.
 
 `legacy_runtime.py` preserves the pre-memory General DAG for historical comparisons
 and frozen adapters. `test_legacy_runtime.py` covers its original semantics.

@@ -27,8 +27,7 @@ These are illustrative question, code snippets and node IDs, not facts about you
 
 The current node retains its complete ReAct interaction. Previous nodes are represented by subgoals and summarized observations. Historical observations describe the state at that time; check the live environment when needed.
 
-read_dag: Inspect the graph; use verbose mode to read findings from your source nodes. Use read_evidence, when available, to inspect relevant passages and assess what to delegate.
-read_trajectory: Retrieve the complete recorded interaction of a previous node when its summary is insufficient.
+read_dag: Inspect the graph and all archived node summaries. Use node_ids to retrieve the summaries and complete recorded interactions of specific previous nodes when their summaries are insufficient; use verbose=True to expand all archived node trajectories. Use read_evidence, when available, to inspect relevant passages and assess what to delegate.
 set_subgoal: Record your single subgoal, reason for choosing it, and observable completion condition. Initial observations may precede this call; they do not authorize solving the whole task.
 check_subgoal: After each execution batch, compare the observations with your original completion condition. Mark complete as soon as that condition is met; do not add requirements from later phases. Otherwise explain what evidence is still missing within this subgoal. Once complete, only spawn or yield is available.
 When this node ends, the runtime automatically summarizes its subgoal and recorded trajectory. You do not need to request or generate this summary yourself.
@@ -42,7 +41,7 @@ yield: End this node when no additional node needs to be created. It will not re
 Call set_subgoal, spawn or yield separately after needed observations return. End through spawn or yield; a text-only response is a progress statement.
 ''' + '\n' + TOOL_NOTE
 SUMMARY_PROMPT = '''Summarize this node's recorded trajectory relative to its declared subgoal. Assess whether the completion condition was actually met. Distinguish observed facts from hypotheses and report unresolved work. Return only a JSON object with status (achieved, blocked, or incomplete), observation (concise summary of key actions, observations and resulting state), unresolved (list of strings), and evidence_ids (list of supporting observation IDs supplied in the trajectory). Do not invent observations or infer overall task completion merely because the node ended.'''
-FINALIZER_PROMPT = 'Answer original_task using the subgoal summaries. Distinguish verified completion from unresolved requirements. Do not claim success without supporting observations.'
+FINALIZER_PROMPT = 'Answer original_task using the subgoal summaries. Distinguish verified completion from unresolved requirements. Do not claim success without supporting observations. When summaries conflict or supporting evidence needs checking, use read_dag to retrieve complete recorded interactions. read_dag: Without arguments, read all archived node summaries; with node_ids, read only their summaries and complete trajectories; with verbose=True, read all archived node summaries and complete trajectories.'
 
 
 def build(env_tools, execute):
@@ -52,8 +51,8 @@ def build(env_tools, execute):
     string = {'type': 'string'}
     strings = {'type': 'array', 'items': string}
     tools = [
-        function_tool('read_dag', 'Inspect assignments and archived summaries.', {'verbose': {'type': 'boolean'}}, []),
-        function_tool('read_trajectory', 'Expand an archived node trajectory.', {'node_id': string}, ['node_id']),
+        function_tool('read_dag', 'Read all archived summaries, expand selected node_ids, or expand all with verbose=True.',
+                      {'verbose': {'type': 'boolean'}, 'node_ids': strings}, []),
         function_tool('set_subgoal', 'Select exactly one subgoal for this node.',
                       {k: string for k in ('subgoal', 'reason', 'completion_condition')}, ['subgoal', 'reason', 'completion_condition']),
         function_tool('check_subgoal', 'Evaluate the original completion condition from observed evidence.',
@@ -76,6 +75,25 @@ def build(env_tools, execute):
         env_names = {t['function']['name'] for t in env_tools}
         def event(**data): trace.append(deepcopy(data))
         def history(): return [deepcopy(a['memory']) for a in archives.values()]
+        def read_dag(args, available_archives):
+            if not isinstance(args, dict) or set(args) - {'verbose', 'node_ids'}:
+                return {'error': 'Only verbose and node_ids are supported'}
+            if 'verbose' in args and type(args['verbose']) is not bool:
+                return {'error': 'verbose must be a boolean'}
+            selected = args.get('node_ids')
+            if 'node_ids' in args:
+                if (not isinstance(selected, list) or not selected
+                        or any(not isinstance(i, str) for i in selected)
+                        or len(set(selected)) != len(selected)):
+                    return {'error': 'node_ids must be a non-empty list of distinct node IDs'}
+                if any(i not in available_archives for i in selected):
+                    return {'error': 'Only previous-stage archived nodes can be expanded'}
+            ids = list(available_archives) if selected is None else selected
+            result = {'nodes': deepcopy([n for n in nodes.values() if selected is None or n['id'] in selected]),
+                      'summaries': [deepcopy(available_archives[i]['memory']) for i in ids]}
+            if args.get('verbose') or selected is not None:
+                result['trajectories'] = {i: deepcopy(available_archives[i]['trajectory']) for i in ids}
+            return result
         while frontier:
             stage_ids = set(nodes)
             # Shared coding repository: serialize execution, retain stage barrier.
@@ -142,11 +160,7 @@ def build(env_tools, execute):
                             result = {'subgoal_complete': subgoal_complete, 'next': 'spawn or yield' if subgoal_complete else 'continue within subgoal'}
                             event(event='completion_check', node=node_id, **args)
                         elif name == 'read_dag':
-                            result = {'nodes': deepcopy(list(nodes.values()))}
-                            if args.get('verbose'): result['source_results'] = {i: stage_archives[i]['memory'] for i in node['sources'] if i in stage_archives}
-                        elif name == 'read_trajectory':
-                            target = args.get('node_id')
-                            result = {'node_id': target, 'trajectory': stage_archives[target]['trajectory']} if target in stage_archives else {'error': 'Only previous-stage archived nodes can be expanded'}
+                            result = read_dag(args, stage_archives)
                         elif name in ('spawn', 'yield'):
                             if subgoal is None: raise ValueError('Declare a subgoal before ending')
                             children = args.get('nodes', [])
@@ -213,10 +227,31 @@ def build(env_tools, execute):
             frontier = next_frontier
         messages = [{'role': 'system', 'content': module.FINALIZER_PROMPT},
                     {'role': 'user', 'content': json.dumps({'original_task': task, 'history': history()})}]
-        answer = complete(messages, []).get('content')
-        if not isinstance(answer, str) or not answer.strip(): raise ValueError('Empty finalizer answer')
-        event(event='conclude', node='finalizer', result=answer)
-        return answer
+        finalizer_tools = [t for t in tools if t['function']['name'] == 'read_dag']
+        for turn in range(max_turns):
+            reply = complete(deepcopy(messages), deepcopy(finalizer_tools))
+            event(event='model_call', node='finalizer', messages=messages, tools=finalizer_tools, response=reply)
+            messages.append({'role': 'assistant', **reply})
+            calls = reply.get('tool_calls') or []
+            if not calls:
+                answer = reply.get('content')
+                if not isinstance(answer, str) or not answer.strip(): raise ValueError('Empty finalizer answer')
+                event(event='conclude', node='finalizer', result=answer)
+                return answer
+            for call in calls:
+                if call['function']['name'] != 'read_dag':
+                    result = {'error': 'Only read_dag is available to the finalizer'}
+                else:
+                    try:
+                        args = json.loads(call['function']['arguments'])
+                    except (TypeError, ValueError):
+                        result = {'error': 'read_dag arguments must be a JSON object'}
+                    else:
+                        result = read_dag(args, archives)
+                output = {'observation_id': f'finalizer:{turn}:{call["id"]}', 'result': result}
+                messages.append({'role': 'tool', 'tool_call_id': call['id'], 'content': json.dumps(output)})
+                event(event='observation', node='finalizer', tool=call['function']['name'], output=output)
+        raise RuntimeError('finalizer exceeded its ReAct turn limit.')
     module.run = run
     return module
 

@@ -22,7 +22,8 @@ NEW = e.HERE / 'runs/continuation'
 
 def canonical():
     """Read all accepted formal runs, never infer replacements from retries."""
-    e.verify()
+    # Reading saved results must not require the live runtime to match old prompts.
+    e.verify_data(e.DATA)
     rows = e.read(e.HERE / 'results/results.json')
     return [{'case': row['case'], 'arm': row['arm'],
              'folder': str(e.HERE / 'results/cases' / row['case'] / row['arm'])}

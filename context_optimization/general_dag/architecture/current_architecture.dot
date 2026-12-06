@@ -16,7 +16,7 @@ digraph GeneralDAG {
   label="当前执行节点：自动保留完整交互，直至节点结束";
   color="#77a5dc";style="rounded";fontname="Microsoft YaHei";fontsize=17;
   context [label="建立当前节点上下文\nWORKER_PROMPT\noriginal_task＋assigned_scope＋sources\n上一阶段全部摘要 history\ncurrent_subgoal 初始为 null"];
-  worker [label="Worker LLM\n每轮按状态过滤可用工具\n完整保留当前节点已经收到的消息\n不需要read_trajectory才能看到自己的历史", fillcolor="#dfeaff", color="#557fc0"];
+  worker [label="Worker LLM\n每轮按状态过滤可用工具\n完整保留当前节点已经收到的消息\n当前节点历史无需调用查询工具", fillcolor="#dfeaff", color="#557fc0"];
   append [label="工具返回追加到当前 messages\n生成 observation_id\n展开旧轨迹也是追加；不会删除原摘要", fillcolor="#e8f4f0", color="#5b9a86"];
   context -> worker;
   append -> worker [label="下一轮决策", constraint=false];
@@ -26,13 +26,13 @@ digraph GeneralDAG {
  subgraph cluster_tools {
   label="查询和执行工具（受当前状态门控）";
   color="#a1b6ce";style="rounded";fontname="Microsoft YaHei";fontsize=16;
-  rd [label="read_dag()\n所有节点的登记信息\nID、范围、依赖、阶段、状态、已声明子目标"];
-  rv [label="read_dag(verbose=true)\n上述登记信息\n＋sources指定节点的历史摘要\n不返回原始交互", fillcolor="#fff2d9", color="#c29b56"];
-  rt [label="read_trajectory(node_id)\n按ID取得此前阶段已归档节点的交互\n模型回复、工具调用与观测\n不是所有节点，也不含原始API计费元数据", fillcolor="#f2eaff", color="#9b7bc1"];
+  rd [label="read_dag()\n所有节点的登记信息\n＋全部可见的已归档节点摘要"];
+  rv [label="read_dag(verbose=true)\n全部节点登记信息和可见摘要\n＋全部可见的已归档轨迹\n不限于sources指定节点", fillcolor="#fff2d9", color="#c29b56"];
+  rt [label="read_dag(node_ids=[...])\n仅返回指定历史节点的登记信息与摘要\n＋完整模型回复、工具调用与观测\n同时提供verbose时仍仅展开指定节点", fillcolor="#f2eaff", color="#9b7bc1"];
   env [label="环境工具\nexecute_bash / str_replace_editor\n本题DAG各节点共享同一Docker环境\n输入只读、网络禁用、可写scratch", fillcolor="#e8f4f0", color="#5b9a86"];
  }
  worker -> rd [label="看图"];
- worker -> rv [label="看来源摘要"];
+ worker -> rv [label="展开全部旧轨迹"];
  worker -> rt [label="指定旧节点展开"];
  worker -> env [label="查文件 / 执行命令"];
  rd -> append [constraint=false];rv -> append [constraint=false];rt -> append [constraint=false];env -> append [constraint=false];
@@ -40,7 +40,8 @@ digraph GeneralDAG {
  nodes [label="实时 nodes 登记表\n包括当前节点、已结束节点及待执行节点", shape=cylinder, fillcolor="#edf2f8"];
  nodes -> rd [style=dashed, label="元数据", constraint=false];
  nodes -> rv [style=dashed, constraint=false];
- snapshot -> rv [style=dashed, label="仅sources对应摘要", constraint=false];
+ snapshot -> rd [style=dashed, label="全部历史摘要", constraint=false];
+ snapshot -> rv [style=dashed, label="全部历史摘要与轨迹", constraint=false];
  snapshot -> rt [style=dashed, label="按ID取此前阶段交互", constraint=false];
 
  end [label="终结当前节点\nspawn：创建下一阶段子节点\nyield：不创建子节点\n节点结束后不恢复执行", fillcolor="#e4edfc", color="#557fc0"];
@@ -58,8 +59,10 @@ digraph GeneralDAG {
  next [shape=diamond, label="next_frontier\n有子节点吗？", fillcolor="#edf2f8"];
  barrier -> next [label="是"];
  next -> scheduler [label="有：进入下一阶段", constraint=false];
- final [label="Finalizer LLM\n输入：original_task＋全部已归档摘要\n没有环境工具，也没有read_trajectory\nincomplete/冲突不会自动触发新一轮调查", fillcolor="#ffe9e6", color="#c8786c"];
+ final [label="Finalizer LLM\n输入：original_task＋全部已归档摘要\n仅可调用read_dag回查，不可操作环境或spawn\n多轮回查计入全局预算，受max_turns限制", fillcolor="#ffe9e6", color="#c8786c"];
  next -> final [label="没有"];
+ archive -> final [style=dashed, label="按需读取指定或全部归档轨迹", constraint=false];
+ final -> final [label="read_dag观测追加消息后继续决策", constraint=false];
  answer [label="返回最终答案\n外层评估器单独评分；标准答案不进入模型环境", fillcolor="#e8f4f0", color="#5b9a86"];
  final -> answer;
  limits -> worker [style=dotted, constraint=false];

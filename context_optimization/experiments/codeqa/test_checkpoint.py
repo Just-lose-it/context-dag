@@ -1,5 +1,6 @@
 """Offline verification of exact replay and interrupted-call recovery."""
 import json
+import importlib.util
 from pathlib import Path
 import sys
 import tempfile
@@ -23,6 +24,17 @@ class ReplayTests(unittest.TestCase):
         self.assertFalse(c.short_length_anomaly(choice, tools))
 
     def test_historical_policy_replay_identical(self):
+        source = c.e.HERE / 'results/source_snapshot/context_optimization/general_dag/runtime.py'
+        spec = importlib.util.spec_from_file_location(
+            'context_optimization.general_dag._codeqa_frozen_runtime', source)
+        frozen_dag = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(frozen_dag)
+        # Historical calls must replay the historical implementation, including
+        # its original tool schema and single-call finalizer.
+        with patch.object(c.e, 'dag', frozen_dag):
+            self._replay_saved_policies()
+
+    def _replay_saved_policies(self):
         for item in c.canonical():
             folder = Path(item['folder'])
             old = c.e.read(folder / 'trajectory.json')
