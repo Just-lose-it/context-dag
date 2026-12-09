@@ -73,6 +73,8 @@ The [research direction note](docs/research_direction.md) records the results an
 
 A [multi-level MuSiQue diagnostic](benchmarks/musique/README.md#multi-level-spawn-diagnostic-protocol) exercises child-to-grandchild spawning on frozen four-hop items. The nested policy improved joint exact match on six branch-proxy items but used far more tokens; a trace audit found no newly retrieved gold paragraph relative to flat DAG. On six chain-proxy items it spawned seven times with no joint-correct answer. No general dynamic-DAG gain is established.
 
+The [CodeQA experiments](context_optimization/experiments/codeqa/README.md) contain the 50-question General DAG, common loop, and RLM settings, results, per-question records, and rerun-selection notes.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

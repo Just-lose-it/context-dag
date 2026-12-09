@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8"><title>General DAG 49</title><style>body{font-family:system-ui;max-width:1150px;margin:32px auto;padding:0 16px;line-height:1.65}table{border-collapse:collapse;width:100%}td,th{padding:7px;border:1px solid #ccc;text-align:left}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#165abd}</style><a href="../index.html">总表</a><h1>第49题</h1><pre>{
+  &quot;question&quot;: &quot;Alpa is a module designed for automatic model parallel training. During the compilation process in Alpa, an important step is **layer construction**, where the training function&#x27;s jaxpr is divided into a series of pipeline layers. Alpa employs a dynamic programming algorithm during this layer splitting process, which heuristically ensures that the computation load of each layer is approximately balanced while minimizing the communication cost between layers. In summary, what kind of optimization problem is this dynamic programming algorithm trying to solve? (hint: look at alpa/pipeline_parallel/layer_construction::cluster_jaxpr_by_cost)\n\nNotation:\n- \\( C \\) represents the communication cost\n- \\( f \\) represents the computation load\n- \\( L \\) represents the total number of pipeline layers\n- \\( \\delta \\) and \\( \\theta \\) are hyperparameters&quot;,
+  &quot;choice_A&quot;: &quot;\\min \\text{Var}(f_1, \\cdots, f_L) + \\delta C&quot;,
+  &quot;choice_B&quot;: &quot;\\min \\frac{|\\max(f_1, \\cdots, f_L) - \\min(f_1, \\cdots, f_L)|}{\\text{avg}(f_1, \\cdots, f_L)} + \\delta C&quot;,
+  &quot;choice_C&quot;: &quot;\\min C \n\\quad \\text{s.t.} \\quad f_i \\leq (1 + \\delta) \\, \\text{avg}(f_1, \\cdots, f_L)&quot;,
+  &quot;choice_D&quot;: &quot;\\min \\text{Var}(f_1, \\cdots, f_L) + \\theta C \n\\quad \\text{s.t.} \\quad f_i \\leq (1 + \\delta) \\, \\text{avg}(f_1, \\cdots, f_L)&quot;
+}</pre><p>答案：D；标准：C；正确：False；调用：8</p><h2>原始最终回复</h2><pre>The investigation is complete and verified. Node A read the actual `cluster_jaxpr_by_cost` implementation and confirmed all three key elements.
+
+**Verified findings from the code (lines ~52875–52960):**
+1. **Constraint:** `compute_costs_bound = compute_costs_avg * (1 + eps)` — a per-layer compute bound relative to the average, i.e., \(f_i \leq (1+\delta)\,\text{avg}(f)\).
+2. **Objective (imbalance):** The DP tracks `solution_imbalance` with the explicit comment *&quot;Currently use variance to measure imbalance&quot;* and the update `new_imbalance = solution_imbalance[k,q-1] + k**2/q - r**2/(q+1) + (r-k)**2` — a variance-based term.
+3. **Communication cost:** `input_sizes[k, r]` is added as the inter-layer communication cost \(C\).
+
+This matches option D exactly: it has both the variance objective term and the \((1+\delta)\,\text{avg}(f)\) constraint. Option A lacks the constraint; B uses range/avg instead of variance; C lacks the variance term.
+
+```json
+{
+  &quot;answer&quot;: &quot;D&quot;,
+  &quot;evidence&quot;: &quot;In alpa/pipeline_parallel/layer_construction::cluster_jaxpr_by_cost (context.txt line 52875), the code sets compute_costs_bound = compute_costs_avg * (1 + eps), enforcing the per-layer constraint f_i &lt;= (1+delta)*avg(f). The DP tracks solution_imbalance with the comment &#x27;Currently use variance to measure imbalance&#x27; and updates it via new_imbalance = solution_imbalance[k,q-1] + k**2/q - r**2/(q+1) + (r-k)**2, i.e., a variance-based imbalance objective. Inter-layer communication cost is added as input_sizes[k, r]. Thus the algorithm minimizes Var(f_1..f_L) + theta*C subject to f_i &lt;= (1+delta)*avg(f_1..f_L), matching option D.&quot;
+}
+```</pre><p><a href="../cases/49_6708ae87bb02136c067d1847/49_6708ae87bb02136c067d1847/general_dag/trajectory.json">完整运行轨迹 JSON</a> · <a href="../cases/49_6708ae87bb02136c067d1847/summary.json">原始评分</a> · <a href="../cases/49_6708ae87bb02136c067d1847/provenance.json">实际源码与提示词来源</a></p>

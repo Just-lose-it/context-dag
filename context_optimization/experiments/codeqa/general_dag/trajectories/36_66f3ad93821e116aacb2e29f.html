@@ -1,0 +1,26 @@
+<!doctype html><meta charset="utf-8"><title>General DAG 36</title><style>body{font-family:system-ui;max-width:1150px;margin:32px auto;padding:0 16px;line-height:1.65}table{border-collapse:collapse;width:100%}td,th{padding:7px;border:1px solid #ccc;text-align:left}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#165abd}</style><a href="../index.html">总表</a><h1>第36题</h1><pre>{
+  &quot;question&quot;: &quot;Regarding the statements about the TCP connection termination in this codebase, which is correct?&quot;,
+  &quot;choice_A&quot;: &quot;When one party is ready to terminate the TCP connection, it first enters the FIN_WAIT_1 state, indicating that it has sent a termination request FIN signal to the other party and is waiting for confirmation.&quot;,
+  &quot;choice_B&quot;: &quot;After receiving the FIN signal, the other party needs to return an ACK signal and meanwhile send a FIN signal, waiting for confirmation. Both parties send FIN signals and receive confirmation before the connection is terminated.&quot;,
+  &quot;choice_C&quot;: &quot;The purpose of tcp-&gt;shutdown_waiting is to ensure that all unsent packets in the sending buffer are sent before the connection is terminated, but it cannot guarantee that all packets have been successfully received by the other party.&quot;,
+  &quot;choice_D&quot;: &quot;Before terminating the connection, using the Nagle algorithm when sending packets can combine scattered small packets for transmission to reduce network congestion.&quot;
+}</pre><p>答案：C；标准：C；正确：True；调用：40</p><h2>原始最终回复</h2><pre>Based on the complete archived evidence, I can now finalize.
+
+**Analysis of the four choices against the code:**
+
+- **Choice A** (node B): The FIN_WAIT_1 enum comment (line 361) says a party actively closing &quot;has sent a FIN and is waiting for the peer&#x27;s ACK.&quot; However, `shutdown()` (lines 3440–3490) calls `send_fin_pkt(tcp)` and *then* `set_state(FIN_WAIT_1)` — so the party does not &quot;first enter&quot; FIN_WAIT_1 before sending FIN. The wording is imprecise.
+
+- **Choice B** (node C): The code does show FIN receipt → `send_ack_pkt` → CLOSE_WAIT, and CLOSE_WAIT → `send_fin_pkt` → LAST_ACK. But the claim &quot;meanwhile send a FIN signal&quot; (i.e., ACK and FIN together) is not what the code does — the receiver sends ACK first, then FIN only later when the application calls shutdown. Also the code&#x27;s FIN_WAIT_1 handler jumps straight to TIME_WAIT, not CLOSING. So B is imprecise.
+
+- **Choice C** (node D, confirmed by node F): The `shutdown_waiting` declaration comment (line 506–507) reads &quot;处于 shutdown，但还有数据没发完。一旦发完，发送 fin 包&quot; — exactly &quot;ensure unsent packets in the send buffer are sent before termination.&quot; The code only checks local `tcp-&gt;send.size == 0` and has no peer-receipt/ack tracking tied to `shutdown_waiting`, so it &quot;cannot guarantee all packets have been successfully received by the other party.&quot; This matches the code verbatim.
+
+- **Choice D** (node E): The Nagle comment (line 2488) supports combining small packets to reduce congestion, but both `ENABLE_NAGLE` call sites (lines 3089–3090, 3417–3418) are ordinary data-sending paths, not tied to &quot;before terminating the connection.&quot; The qualifier is unsupported.
+
+Node F&#x27;s decisive A-vs-C comparison concluded C is the better-supported single answer, matching the literal code comment. This is consistent with the evidence.
+
+```json
+{
+  &quot;answer&quot;: &quot;C&quot;,
+  &quot;evidence&quot;: &quot;tcp-&gt;shutdown_waiting is declared at context.txt line 507 with the comment &#x27;处于 shutdown，但还有数据没发完。一旦发完，发送 fin 包&#x27; (in shutdown, but data not yet fully sent; once sent, send the fin packet). In shutdown() (lines 3446-3452), when shutdown_waiting is set it calls send_pkt_directly(tcp) and only after tcp-&gt;send.size == 0 calls send_fin_pkt(tcp), increments snd_nxt, and sets state FIN_WAIT_1; shutdown_waiting is set true when tcp-&gt;send.size &gt; 0 (lines 3472-3474, 3489-3490). This confirms its purpose is to ensure all buffered unsent packets are transmitted before the connection is terminated. The code tracks only the local send buffer (send.size) and contains no peer-receipt/acknowledgment tracking tied to shutdown_waiting, so it cannot guarantee the peer actually received the data — matching choice C exactly. Choice A is imprecise because shutdown() sends the FIN (send_fin_pkt) and only then sets state to FIN_WAIT_1, so the party does not &#x27;first enter&#x27; FIN_WAIT_1 before sending FIN. Choice B is imprecise because the receiver sends ACK on FIN receipt (line 3145) and only sends its own FIN later via shutdown() (CLOSE_WAIT -&gt; LAST_ACK), not &#x27;meanwhile&#x27;. Choice D&#x27;s &#x27;before terminating the connection&#x27; qualifier is unsupported: the ENABLE_NAGLE call sites (lines 3089-3090, 3417-3418) are ordinary data-sending paths.&quot;
+}
+```</pre><p><a href="../cases/36_66f3ad93821e116aacb2e29f/36_66f3ad93821e116aacb2e29f/general_dag/trajectory.json">完整运行轨迹 JSON</a> · <a href="../cases/36_66f3ad93821e116aacb2e29f/summary.json">原始评分</a> · <a href="../cases/36_66f3ad93821e116aacb2e29f/provenance.json">实际源码与提示词来源</a></p>

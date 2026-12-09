@@ -1,0 +1,32 @@
+<!doctype html><meta charset="utf-8"><title>General DAG 48</title><style>body{font-family:system-ui;max-width:1150px;margin:32px auto;padding:0 16px;line-height:1.65}table{border-collapse:collapse;width:100%}td,th{padding:7px;border:1px solid #ccc;text-align:left}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#165abd}</style><a href="../index.html">总表</a><h1>第48题</h1><pre>{
+  &quot;question&quot;: &quot;What is the difference between chunked-prefill scheduling and default scheduling in the code?&quot;,
+  &quot;choice_A&quot;: &quot;Chunked-prefill scheduling prioritize decoding requests when updating waiting requests.&quot;,
+  &quot;choice_B&quot;: &quot;Chunked-prefill scheduling prioritize prefill requests when updating waiting requests.&quot;,
+  &quot;choice_C&quot;: &quot;Chunked-prefill scheduling prioritize prefill requests when updating running requests.&quot;,
+  &quot;choice_D&quot;: &quot;Chunked-prefill scheduling split prefill requests according to remaining budget.&quot;
+}</pre><p>答案：D；标准：D；正确：True；调用：32</p><h2>原始最终回复</h2><pre>The evidence is complete and consistent across both nodes. Let me analyze the options against the verified code.
+
+**Verified facts from the code:**
+
+1. **`_schedule_chunked_prefill` (line 131064)** docstring: &quot;This policy 1. schedule as many decoding requests as possible. 2. schedule chunked prefill requests... 3. schedule swapped request. 4. schedule new prefill requests.&quot; It calls `_schedule_running(..., enable_chunking=True)` first.
+
+2. **Explicit comment** in `_schedule_chunked_prefill`: &quot;By default, vLLM scheduler prioritizes prefills. Once chunked prefill is enabled, the policy is changed to prioritize decode requests.&quot; The running list is extended with decode groups before prefill groups.
+
+3. **`_schedule_default` (line 130960)** docstring: &quot;First, it batches as many prefill requests as possible. And it schedules decodes.&quot; It calls `_schedule_prefills(..., enable_chunking=False)` before `_schedule_running`.
+
+4. **Budget splitting**: `_schedule_prefills` with `enable_chunking=True` (chunked path) computes `num_new_tokens = self._get_num_new_tokens(...)`, which in `_get_num_new_tokens` (131562) does `num_new_tokens = min(num_new_tokens, remaining_token_budget)` (or block-aligned division under prefix caching). The default path uses `enable_chunking=False` and asserts `num_new_tokens == num_prompt_tokens`.
+
+**Evaluating options:**
+- **A**: &quot;prioritize decoding requests when updating waiting requests&quot; — The waiting list update is `self.waiting.extendleft(running_scheduled.preempted)` in both paths; the decode-priority difference is in the *running* list ordering, not waiting. Incorrect.
+- **B**: &quot;prioritize prefill requests when updating waiting requests&quot; — This describes the default path, not the difference. Incorrect.
+- **C**: &quot;prioritize prefill requests when updating running requests&quot; — Opposite of what the code says (chunked prioritizes decode). Incorrect.
+- **D**: &quot;split prefill requests according to remaining budget&quot; — This is the distinctive mechanism: chunked path passes `enable_chunking=True` and splits via `remaining_token_budget`, while default does not. Correct.
+
+The evidence supports option D as the distinguishing difference.
+
+```json
+{
+  &quot;answer&quot;: &quot;D&quot;,
+  &quot;evidence&quot;: &quot;In Scheduler._schedule (line 131148), chunked_prefill_enabled dispatches to _schedule_chunked_prefill (131064) vs _schedule_default (130960). The chunked path calls _schedule_prefills(..., enable_chunking=True) (131099), which computes num_new_tokens = self._get_num_new_tokens(seq_group, SequenceStatus.WAITING, enable_chunking, budget) and records token_chunk_size=num_new_tokens. In _get_num_new_tokens (131562), when enable_chunking and len(seqs)==1, it uses remaining_token_budget = budget.remaining_token_budget() (130042: token_budget - num_batched_tokens) and sets num_new_tokens = min(num_new_tokens, remaining_token_budget) (or block-aligned division under prefix caching), i.e., it splits the prefill request according to the remaining budget. The default path calls _schedule_prefills(..., enable_chunking=False) (130988) and asserts num_new_tokens == num_prompt_tokens, so it does not split. (Note: the decode-vs-prefill priority difference is reflected in the running-list ordering, not the waiting-list update, which is self.waiting.extendleft(running_scheduled.preempted) in both paths.)&quot;
+}
+```</pre><p><a href="../cases/48_6700eb6ebb02136c067cb152/48_6700eb6ebb02136c067cb152/general_dag/trajectory.json">完整运行轨迹 JSON</a> · <a href="../cases/48_6700eb6ebb02136c067cb152/summary.json">原始评分</a> · <a href="../cases/48_6700eb6ebb02136c067cb152/provenance.json">实际源码与提示词来源</a></p>

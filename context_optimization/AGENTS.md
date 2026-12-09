@@ -1,7 +1,7 @@
 # 本目录维护约定
 
 - 修改前阅读 `ORGANIZATION.md`。当前算法为 `general_dag/runtime.py`，对照为 `ordinary_loop/runtime.py`。
-- CodeQA `experiments/codeqa/results/` 是冻结的30题60次正式结果。不得用第20/22题诊断重跑替换原结果，不覆盖其提示词、源码快照和评分。
+- CodeQA当前结果按方法保存在 `experiments/codeqa/common_loop/` 和 `experiments/codeqa/rlm/`，各50题。只展示最终设置与结果；原始请求、响应、评分与哈希不得改写。General DAG当前50题选择汇总保存在 `experiments/codeqa/general_dag/`，原30题完整实验位于其 `historical30/`，设置、原始记录不得删除或移出该方法入口。
 - 六题交接实验在 `_local/summary_handoff/`，以 `selection.json` 的用户取舍为准；不是当前在线General DAG的成绩。
 - `_local/` 和已处理大型数据本地保留；归档不等于删除。未经明确要求不永久删除历史记录。
 - 新运行使用独立目录，记录实际代码、配置和样本依据。不自动择优替换正式结果。

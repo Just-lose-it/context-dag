@@ -1,0 +1,322 @@
+{
+  "request": {
+    "model": "DeepSeek-V4.1-Flash",
+    "temperature": 0,
+    "thinking": {
+      "type": "disabled"
+    },
+    "max_tokens": 3072,
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are a node in a DAG, responsible for only one phase or subtask of the overall task, so that you can maintain a more focused context. You are strongly encouraged to use spawn to delegate subsequent work rather than completing the entire task yourself.\n\noriginal_task defines the overall goal and constraints. assigned_scope, when provided, bounds this node's work. Your current_subgoal is the single phase or subtask you pursue in this node. Identifying independently investigable branches and deciding how to divide them is also a valid subtask; you may select it as your subgoal and use spawn to delegate the investigation.\n\nRead the available observations and previous subgoal summaries. If assigned_scope is provided, select a subgoal within it. Otherwise, make initial observations and select one focused subgoal that advances original_task. After initial observations, declare your subgoal by calling set_subgoal, including why you chose it and its completion condition, before substantive execution. Do not perform work beyond this subgoal or start another subgoal in this node.\n\nThe initial observation turn is for orientation. After its results return, execution tools are unavailable until you declare a subgoal. Choose a bounded objective, even if further investigation is needed. Completion of that objective is the handoff boundary: do not continue into the next phase yourself.\n\nFor example, suppose original_task asks: \"Which configuration field selects the optimizer implementation? A. optimizer.name; B. learning_rate; C. batch_size; D. epochs.\" The supplied context contains configuration parsing and optimizer construction code, but their connection has not yet been established.\n- Node A declares a decomposition-only subgoal: identify separate investigations needed to trace the configuration-to-optimizer connection. It does not resolve that connection itself. It calls spawn with nodes [{\"id\":\"B\",\"assigned_scope\":\"Trace where the optimizer selection value comes from and how it is stored in configuration; report code evidence, without answering the full question.\",\"sources\":[\"A\"]},{\"id\":\"C\",\"assigned_scope\":\"Trace which configuration field the optimizer factory reads to select an implementation; report code evidence, without answering the full question.\",\"sources\":[\"A\"]}]. This ends A.\n- Node B declares its assigned investigation as its subgoal. It uses execute_bash to search and read the supplied context, finding, for example, `cfg.optimizer.name = args.optimizer` in config.py. After checking that this local completion condition is met, it uses yield. Its recorded investigation is automatically summarized.\n- Node C declares its own assigned investigation as its subgoal. It searches and reads the optimizer factory, finding, for example, `return OPTIMIZERS[cfg.optimizer.name](params)` in optim.py. After checking this local finding, it uses yield. It does not investigate the configuration parser again or answer the full question.\n- With no follow-up nodes, the finalizer combines B's and C's evidence: the parsed selection is stored in optimizer.name and the factory reads that same field. It answers A and cites the two code locations.\n- Alternatively, if the finalizer finds the connection between B's and C's evidence unclear, it uses spawn to assign D only to verify that connection, citing B and C as sources. D investigates and yields; the finalizer then reviews the updated summaries and answers.\nThese are illustrative question, code snippets and node IDs, not facts about your current input or a prescribed graph size. The distinction is that A delegates unresolved investigations, B and C each establish only their own finding, and the finalizer connects those findings. Use sequential handoff when investigations depend on earlier findings.\n\nThe current node retains its complete ReAct interaction. Previous nodes are represented by subgoals and summarized observations. Historical observations describe the state at that time; check the live environment when needed.\n\nread_dag: Inspect the graph and all archived node summaries. Use node_ids to retrieve the summaries and complete recorded interactions of specific previous nodes when their summaries are insufficient; use verbose=True to expand all archived node trajectories. Use read_evidence, when available, to inspect relevant passages and assess what to delegate.\nset_subgoal: Record your single subgoal, reason for choosing it, and observable completion condition. Initial observations may precede this call; they do not authorize solving the whole task.\ncheck_subgoal: After each execution batch, compare the observations with your original completion condition. Mark complete as soon as that condition is met; do not add requirements from later phases. Otherwise explain what evidence is still missing within this subgoal. Once complete, only spawn or yield is available.\nWhen this node ends, the runtime automatically summarizes its subgoal and recorded trajectory. You do not need to request or generate this summary yourself.\n\nspawn: To keep each node's context focused and allow independent subtasks to run in parallel, delegate focused phases or subquestions, including before doing substantive work yourself. First declare a focused subgoal for the decomposition work. Delegate independently investigable unknowns before resolving them yourself; knowing their answers is not a prerequisite for delegation.\nFor sequential continuation, create one follow-up node with assigned_scope empty; it inspects the current state and selects its next subgoal. For parallel work, give every new node a distinct bounded assigned_scope. Never assign the entire remaining task. Provide relevant source node IDs. Avoid duplicating existing assignments. If needed, reinvestigate existing nodes to correct errors or supplement their work; state the specific issue and required evidence in assigned_scope, and cite relevant source node IDs. Spawn ends this node; new nodes run in the next scheduling stage.\n\nWhen your subgoal is complete and necessary work remains uncovered, use spawn. If blocked, report the failure or uncertainty and hand off without claiming completion.\nyield: End this node when no additional node needs to be created. It will not resume.\n\nCall set_subgoal, spawn or yield separately after needed observations return. End through spawn or yield; a text-only response is a progress statement.\n\nUse execute_bash to run repository commands and str_replace_editor to view or edit repository files."
+      },
+      {
+        "role": "user",
+        "content": "{\"node\": \"E\", \"original_task\": \"Answer the following CodeQA multiple-choice question using only the supplied original code context.\\nThe complete original context is stored at /testbed/input/context.txt; it is not an executable repository checkout.\\nThe question and choices are also stored at /testbed/input/question.json. Input files are read-only.\\nUse the available environment tools to inspect the text. Commands start in /testbed; you may create scratch files there. Network access is disabled.\\nReturn a final JSON object with answer (exactly one of A, B, C, D) and evidence (a concise explanation citing relevant code locations or identifiers).\\n\\nQuestion: In pissa, dora and loftq, which one supports scaling options?\\nOptions:\\nA. pissa and dora\\nB. pissa\\nC. dora and loftq\\nD. all three of them\", \"assigned_scope\": \"Resolve the final multiple-choice answer. The three branch findings are: pissa (node B) uses self.scaling[adapter_name] in pissa_init (line 46942) but exposes no dedicated scaling parameter; dora (node C) threads an explicit `scaling` argument through DoraLinearLayer/DoraConv2dLayer update_layer/forward (lines 48319-48438) and dora_init passes scaling=self.scaling[adapter_name]; loftq (node D) has NO scaling anywhere (LoftQConfig only has loftq_bits/loftq_iter). Determine which option (A: pissa and dora, B: pissa, C: dora and loftq, D: all three) best matches 'which one supports scaling options'. Key question: does the question intend 'exposes a scaling parameter/option in its API' (favoring dora, and possibly pissa which uses scaling in its init) vs 'consumes shared LoRA scaling'? Re-examine the exact code to decide whether pissa's use of self.scaling[adapter_name] counts as 'supporting scaling options' and whether dora's explicit scaling argument counts. Then select the single best option and provide the final JSON {answer, evidence}.\", \"task\": \"Resolve the final multiple-choice answer. The three branch findings are: pissa (node B) uses self.scaling[adapter_name] in pissa_init (line 46942) but exposes no dedicated scaling parameter; dora (node C) threads an explicit `scaling` argument through DoraLinearLayer/DoraConv2dLayer update_layer/forward (lines 48319-48438) and dora_init passes scaling=self.scaling[adapter_name]; loftq (node D) has NO scaling anywhere (LoftQConfig only has loftq_bits/loftq_iter). Determine which option (A: pissa and dora, B: pissa, C: dora and loftq, D: all three) best matches 'which one supports scaling options'. Key question: does the question intend 'exposes a scaling parameter/option in its API' (favoring dora, and possibly pissa which uses scaling in its init) vs 'consumes shared LoRA scaling'? Re-examine the exact code to decide whether pissa's use of self.scaling[adapter_name] counts as 'supporting scaling options' and whether dora's explicit scaling argument counts. Then select the single best option and provide the final JSON {answer, evidence}.\", \"sources\": [\"B\", \"C\", \"D\"], \"history\": [{\"node_id\": \"A\", \"stage\": 0, \"subgoal\": {\"subgoal\": \"Decompose the question into independent investigations: locate the code paths/identifiers for pissa, dora, and loftq in the context, and determine which of them expose scaling options (e.g., a scale/scaling parameter or flag).\", \"reason\": \"The question asks which of three methods (pissa, dora, loftq) supports scaling options. These are three independently investigable branches; I can delegate each method's scaling-support determination to a separate node, then a finalizer can combine the evidence. This decomposition-only subgoal keeps my context focused and avoids resolving the answer myself.\", \"completion_condition\": \"I have identified the three distinct investigations (one per method: pissa, dora, loftq) and spawned a node for each with a bounded assigned_scope to report whether that method supports scaling options, citing code evidence.\"}, \"summarized_observation\": {\"status\": \"achieved\", \"observation\": \"Node A inspected the input files, confirmed the question and choices, declared a decomposition-only subgoal, and spawned three bounded investigation nodes (B for pissa, C for dora, D for loftq), each tasked with locating the relevant code and determining whether that method supports scaling options. The spawn call returned ended=true, indicating the child nodes were created.\", \"unresolved\": [\"No evidence was collected or reported by nodes B, C, or D within this trajectory; their findings on scaling support are not yet available.\", \"The final multiple-choice answer has not been determined or returned.\"], \"evidence_ids\": [\"A:0:call_00_ge45psehda52pwpw5gokvzit\", \"A:1:call_00_pp8hvswunqqfu3tnvnopjy1m\", \"A:2:call_00_2bvxe0q5pevineteg0jahwjt\"]}, \"trajectory_ref\": \"A\"}, {\"node_id\": \"B\", \"stage\": 1, \"subgoal\": {\"subgoal\": \"Determine whether the 'pissa' method in /testbed/input/context.txt exposes/supports any scaling option (e.g., 'scale', 'scaling', 'scaling_factor', or similar parameter/flag), and report exact code locations/identifiers.\", \"reason\": \"This is my assigned_scope: a bounded investigation of the pissa branch only, contributing evidence for the final multiple-choice answer without resolving it.\", \"completion_condition\": \"I have located the pissa implementation code (e.g., pissa_init / init_lora_weights='pissa' handling) and determined, with cited code locations/identifiers, whether any scaling option is exposed for pissa.\"}, \"summarized_observation\": {\"status\": \"achieved\", \"observation\": \"Located the pissa implementation in /testbed/input/context.txt. The pissa_init method is defined at line 46942 as `def pissa_init(self, adapter_name, init_lora_weights)`, exposing only adapter_name and init_lora_weights with no scale/scaling/scaling_factor parameter. The only pissa-specific init options are 'pissa' and 'pissa_niter_[n]' (lines ~46955-46970), else a ValueError is raised. It reads self.scaling[adapter_name] (lines ~46957, 46962, 46973), but that is the standard inherited LoRA scaling (lora_alpha/r), not a pissa-exposed scaling option. Related functions subtract_pissa_init (line 46336) and save_pissa_as_lora (line 37523) also expose no scaling parameter. Conclusion: pissa does not expose a dedicated scaling option; it only consumes the shared LoRA scaling factor.\", \"unresolved\": [\"Determination of whether dora and/or loftq expose scaling options (out of assigned scope; covered by sibling nodes)\", \"Final selection of the multiple-choice answer (A/B/C/D) combining all branches\"], \"evidence_ids\": [\"B:0:call_00_nmqvc042dy1c8y1xr7l7afel\", \"B:0:call_01_f5lpc8altrty3t2m9lgmngbq\", \"B:2:call_00_hemdd0a98xfytuz0hriz4fws\", \"B:2:call_01_f887yxyejpu2hh9lqwd4o3jt\", \"B:4:call_01_e8yq5fohgxtzobx6s8keuevd\", \"B:7:call_00_7uwnu3mpqui63buejrilzndt\", \"B:7:call_01_3udce3cyile7qefhkfkczd3m\", \"B:8:call_00_uk9vd9sif1adpk2cg2bcfkho\"]}, \"trajectory_ref\": \"B\"}, {\"node_id\": \"C\", \"stage\": 1, \"subgoal\": {\"subgoal\": \"Locate the 'dora' method code in /testbed/input/context.txt and determine whether dora exposes/supports any scaling option (e.g., 'scale', 'scaling', 'scaling_factor', or similar parameter/flag), reporting exact code locations/identifiers.\", \"reason\": \"This is my assigned scope from node A: determine dora's scaling support independently, without answering the full multiple-choice question. This bounded investigation provides one branch of evidence for the finalizer.\", \"completion_condition\": \"I have identified the dora-related code (e.g., DoRA layer implementation, LoraConfig use_dora handling) and determined with cited code evidence whether dora supports any scaling option, reporting exact locations/identifiers.\"}, \"summarized_observation\": {\"status\": \"achieved\", \"observation\": \"Located dora-related code in /testbed/input/context.txt: DoRA layer classes DoraLinearLayer (line 48319) and DoraConv2dLayer (line 48402) accept a `scaling` argument in update_layer/forward and use it (e.g., `mag_norm_scale * lora_result * scaling` at line 48383; `mag_norm_scale * lora_B(lora_A(x)) * scaling` at line 48438). In dora_init (lines 47008 and 47614), `scaling = self.scaling[adapter_name]` is passed in, i.e., the standard LoRA scaling (lora_alpha/r), not a dora-specific option. LoraConfig exposes use_dora (e.g., update_layer signature at line 46883) but no dora-specific scale/scaling/scaling_factor parameter; the only scaling mechanism is the shared LoRA scaling/set_scale. Conclusion: dora does not expose a distinct scaling option of its own; it merely consumes the standard LoRA scaling.\", \"unresolved\": [\"Determination of whether pissa and loftq support scaling options (outside this node's bounded scope)\", \"Final selection of the multiple-choice answer (A/B/C/D) for the overall question\"], \"evidence_ids\": [\"C:0:call_00_p4aq4a2ad44x43e0f5jr2whe\", \"C:2:call_00_kg1ypm8vho24fr1i9dueutor\", \"C:4:call_00_1huat9bz067o6y1jvrxzk6r3\", \"C:4:call_01_i1f1bt7unsu32a7diwd1m507\", \"C:6:call_00_q0uey3yu10cc98vkneo4yh4g\", \"C:6:call_01_av0w1hu3k5snaowh9w32uzrs\", \"C:7:call_00_o9nrzjs3ykbrpf4nc4cr1i4m\"]}, \"trajectory_ref\": \"C\"}, {\"node_id\": \"D\", \"stage\": 1, \"subgoal\": {\"subgoal\": \"Determine whether the 'loftq' method in /testbed/input/context.txt exposes/supports any scaling option (e.g., a 'scale', 'scaling', 'scaling_factor', or similar parameter/flag), reporting exact code locations/identifiers.\", \"reason\": \"This is my assigned_scope from node A: a bounded, independently investigable branch (loftq's scaling support) that contributes evidence toward the final multiple-choice answer without resolving it myself.\", \"completion_condition\": \"I have located the loftq-related code (LoftQConfig, loftq_utils, replace_lora_weights_loftq, etc.) and determined with cited code locations/identifiers whether loftq exposes any scaling option.\"}, \"summarized_observation\": {\"status\": \"achieved\", \"observation\": \"Node D investigated whether the 'loftq' method in /testbed/input/context.txt exposes any scaling option. Grep searches located all loftq-related code: LoftQConfig at line 46502 (fields only loftq_bits at 46516 and loftq_iter at 46517), loftq_init at 40284, _loftq_init_new at 40336, replace_lora_weights_loftq at 40426, and LoraModel.loftq_init at 46978 (passing only num_bits and num_iter). No 'scale', 'scaling', or 'scaling_factor' parameter/flag appears in any loftq code path; the only scaling references in the file relate to LoRA (lora_alpha/r, use_rslora) and unrelated diffusion scripts. The subgoal's completion condition was met and check_subgoal returned subgoal_complete=true.\", \"unresolved\": [], \"evidence_ids\": [\"D:0:call_00_5i8ezzdcnijne5vlkgc484wq\", \"D:0:call_01_2wiaj795jtgzo8ia02hwlsbv\", \"D:2:call_00_0praaj2vl58evw6fhy298d3q\", \"D:2:call_01_xig2mdthwq3ww3c23j0uyqos\", \"D:3:call_00_kb7ksdo0r8nq5dhoxui4jgh4\"]}, \"trajectory_ref\": \"D\"}], \"current_subgoal\": null, \"finalizer_handoffs\": [{\"round\": 1, \"nodes\": [{\"id\": \"E\", \"assigned_scope\": \"Resolve the final multiple-choice answer. The three branch findings are: pissa (node B) uses self.scaling[adapter_name] in pissa_init (line 46942) but exposes no dedicated scaling parameter; dora (node C) threads an explicit `scaling` argument through DoraLinearLayer/DoraConv2dLayer update_layer/forward (lines 48319-48438) and dora_init passes scaling=self.scaling[adapter_name]; loftq (node D) has NO scaling anywhere (LoftQConfig only has loftq_bits/loftq_iter). Determine which option (A: pissa and dora, B: pissa, C: dora and loftq, D: all three) best matches 'which one supports scaling options'. Key question: does the question intend 'exposes a scaling parameter/option in its API' (favoring dora, and possibly pissa which uses scaling in its init) vs 'consumes shared LoRA scaling'? Re-examine the exact code to decide whether pissa's use of self.scaling[adapter_name] counts as 'supporting scaling options' and whether dora's explicit scaling argument counts. Then select the single best option and provide the final JSON {answer, evidence}.\", \"sources\": [\"B\", \"C\", \"D\"]}]}]}"
+      },
+      {
+        "role": "assistant",
+        "content": "I'll start by orienting myself in the input files and the relevant code regions.",
+        "tool_calls": [
+          {
+            "function": {
+              "arguments": "{\"command\": \"cat /testbed/input/question.json; echo \\\"---\\\"; wc -l /testbed/input/context.txt\"}",
+              "name": "execute_bash"
+            },
+            "id": "call_00_etnzgmkmu3zv09ayok2o75f2",
+            "type": "function"
+          },
+          {
+            "function": {
+              "arguments": "{\"command\": \"grep -n \\\"scaling\\\" /testbed/input/context.txt | head -80\"}",
+              "name": "execute_bash"
+            },
+            "id": "call_01_h4o32e1uk6rempi7wa6o21y5",
+            "type": "function"
+          }
+        ],
+        "provider_specific_fields": {
+          "refusal": null
+        }
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_00_etnzgmkmu3zv09ayok2o75f2",
+        "content": "{\"observation_id\": \"E:0:call_00_etnzgmkmu3zv09ayok2o75f2\", \"result\": {\"stdout\": \"{\\r\\n  \\\"question\\\": \\\"In pissa, dora and loftq, which one supports scaling options?\\\",\\r\\n  \\\"choice_A\\\": \\\"pissa and dora\\\",\\r\\n  \\\"choice_B\\\": \\\"pissa\\\",\\r\\n  \\\"choice_C\\\": \\\"dora and loftq\\\",\\r\\n  \\\"choice_D\\\": \\\"all three of them\\\"\\r\\n}\\r\\n---\\n56813 /testbed/input/context.txt\\n\", \"stderr\": \"\", \"exit_code\": 0, \"output_clipped\": false}}"
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_01_h4o32e1uk6rempi7wa6o21y5",
+        "content": "{\"observation_id\": \"E:0:call_01_h4o32e1uk6rempi7wa6o21y5\", \"result\": {\"stdout\": \"712:    def test_lora_scaling_default(self):\\n718:        # check scaling factor use_rslora=False\\n722:        expected_scaling = config.lora_alpha / config.r\\n724:        assert model.linear.scaling[\\\"default\\\"] == expected_scaling\\n725:        assert model.embed.scaling[\\\"default\\\"] == expected_scaling\\n726:        assert model.conv2d.scaling[\\\"default\\\"] == expected_scaling\\n787:    def test_lora_rslora_scaling(self):\\n793:        # check scaling factor use_rslora=True\\n797:        expected_scaling = config.lora_alpha / (config.r**0.5)\\n799:        assert model.linear.scaling[\\\"default\\\"] == expected_scaling\\n800:        assert model.embed.scaling[\\\"default\\\"] == expected_scaling\\n801:        assert model.conv2d.scaling[\\\"default\\\"] == expected_scaling\\n803:    def test_lora_default_scaling_pattern(self):\\n809:        # check scaling factor use_rslora=False with rank and alpha pattern\\n820:        expected_scaling = {\\n826:        assert model.linear.scaling[\\\"default\\\"] == expected_scaling[\\\"linear\\\"]\\n827:        assert model.embed.scaling[\\\"default\\\"] == expected_scaling[\\\"embed\\\"]\\n828:        assert model.conv2d.scaling[\\\"default\\\"] == expected_scaling[\\\"conv2d\\\"]\\n830:    def test_lora_rslora_scaling_pattern(self):\\n836:        # check scaling factor use_rslora=True with rank and alpha pattern\\n847:        expected_scaling = {\\n853:        assert model.linear.scaling[\\\"default\\\"] == expected_scaling[\\\"linear\\\"]\\n854:        assert model.embed.scaling[\\\"default\\\"] == expected_scaling[\\\"embed\\\"]\\n855:        assert model.conv2d.scaling[\\\"default\\\"] == expected_scaling[\\\"conv2d\\\"]\\n863:        # check scaling factor use_rslora=True\\n880:        # check scaling factor use_rslora=True\\n18703:                    latents = latents * vae.config.scaling_factor\\n27890:                    latents = latents * vae.config.scaling_factor\\n30227:            image = self.vae.decode(latents / self.vae.config.scaling_factor, return_dict=False)[0]\\n30616:- `lora_alpha`: the scaling factor for the low-rank matrices\\n31163:The script also creates a configuration for the \\ud83e\\udd17 PEFT method you're using, which in this case, is LoRA. The [`LoraConfig`] specifies the task type and important parameters such as the dimension of the low-rank matrices, the matrices scaling factor, and the dropout probability of the LoRA layers. If you want to use a different \\ud83e\\udd17 PEFT method, make sure you replace `LoraConfig` with the appropriate [class](../package_reference/tuners).\\n32217:You can also use the image processor to prepare some transformation functions for data augmentation and pixel scaling.\\n32307:[LoRA](../conceptual_guides/adapter#low-rank-adaptation-lora) decomposes the weight update matrix into *two* smaller matrices. The size of these low-rank matrices is determined by its *rank* or `r`. A higher rank means the model has more parameters to train, but it also means the model has more learning capacity. You'll also want to specify the `target_modules` which determine where the smaller matrices are inserted. For this guide, you'll target the *query* and *value* matrices of the attention blocks. Other important parameters to set are `lora_alpha` (scaling factor), `bias` (whether `none`, `all` or only the LoRA bias parameters should be trained), and `modules_to_save` (the modules apart from the LoRA layers to be trained and saved). All of these parameters - and more - are found in the [`LoraConfig`].\\n32328:[LoHa](../conceptual_guides/adapter#low-rank-hadamard-product-loha) decomposes the weight update matrix into *four* smaller matrices and each pair of smaller matrices is combined with the Hadamard product. This allows the weight update matrix to keep the same number of trainable parameters when compared to LoRA, but with a higher rank (`r^2` for LoHA when compared to `2*r` for LoRA). The size of the smaller matrices is determined by its *rank* or `r`. You'll also want to specify the `target_modules` which determines where the smaller matrices are inserted. For this guide, you'll target the *query* and *value* matrices of the attention blocks. Other important parameters to set are `alpha` (scaling factor), and `modules_to_save` (the modules apart from the LoHa layers to be trained and saved). All of these parameters - and more - are found in the [`LoHaConfig`].\\n32348:[LoKr](../conceptual_guides/adapter#low-rank-kronecker-product-lokr) expresses the weight update matrix as a decomposition of a Kronecker product, creating a block matrix that is able to preserve the rank of the original weight matrix. The size of the smaller matrices are determined by its *rank* or `r`. You'll also want to specify the `target_modules` which determines where the smaller matrices are inserted. For this guide, you'll target the *query* and *value* matrices of the attention blocks. Other important parameters to set are `alpha` (scaling factor), and `modules_to_save` (the modules apart from the LoKr layers to be trained and saved). All of these parameters - and more - are found in the [`LoKrConfig`].\\n32368:[AdaLoRA](../conceptual_guides/adapter#adaptive-low-rank-adaptation-adalora) efficiently manages the LoRA parameter budget by assigning important weight matrices more parameters and pruning less important ones. In contrast, LoRA evenly distributes parameters across all modules. You can control the average desired *rank* or `r` of the matrices, and which modules to apply AdaLoRA to with `target_modules`. Other important parameters to set are `lora_alpha` (scaling factor), and `modules_to_save` (the modules apart from the AdaLoRA layers to be trained and saved). All of these parameters - and more - are found in the [`AdaLoraConfig`].\\n33250:* [DARE](https://hf.co/papers/2311.03099) - Drop And REscale is a method that can be used to prepare for other model merging methods like TIES. It works by randomly dropping parameters according to a drop rate and rescaling the remaining parameters. This helps to reduce the number of redundant and potentially interfering parameters among multiple models.\\n33553:    other_param_names = (\\\"r\\\", \\\"lora_alpha\\\", \\\"scaling\\\", \\\"lora_dropout\\\")\\n33559:        self.scaling = {}\\n35088:[VeRA](https://huggingface.co/papers/2310.11454) is a parameter-efficient fine-tuning technique that is similar to LoRA but requires even fewer extra parameters while promising similar or even better performance. As such, it is particularly useful when the parameter budget is very limited, e.g. when scaling to very large models. The reduction of the count of trainable parameters is achieved by sharing the same low-rank matrices across all layers, and only training two additional vectors per layer.\\n35102:> Low-rank adapation (LoRA) is a popular method that reduces the number of trainable parameters when finetuning large language models, but still faces acute storage challenges when scaling to even larger models or deploying numerous per-user or per-task adapted models. In this work, we present Vector-based Random Matrix Adaptation (VeRA), which significantly reduces the number of trainable parameters compared to LoRA, yet maintains the same performance. It achieves this by using a single pair of low-rank matrices shared across all layers and learning small scaling vectors instead. We demonstrate its effectiveness on the GLUE and E2E benchmarks, image classification tasks, and show its application in instruction-tuning of 7B and 13B language models.\\n35135:*We propose a neural language modeling system based on low-rank adaptation (LoRA) for speech recognition output rescoring. Although pretrained language models (LMs) like BERT have shown superior performance in second-pass rescoring, the high computational cost of scaling up the pretraining stage and adapting the pretrained models to specific domains limit their practical use in rescoring. Here we present a method based on low-rank decomposition to train a rescoring BERT model and adapt it to new domains using only a fraction (0.08%) of the pretrained parameters. These inserted matrices are optimized through a discriminative training objective along with a correlation-based regularization loss. The proposed low-rank adaptation Rescore-BERT (LoRB) architecture is evaluated on LibriSpeech and internal datasets with decreased training times by factors between 5.4 and 3.6.*.\\n42402:    other_param_names = (\\\"r\\\", \\\"alpha\\\", \\\"scaling\\\", \\\"rank_dropout\\\", \\\"module_dropout\\\")\\n42408:        self.scaling = {}\\n42489:        self.scaling[adapter] = scale * self.alpha[adapter] / self.r[adapter]\\n42499:            self.scaling[active_adapter] *= scale\\n42519:                self.scaling[active_adapter] = self.alpha[active_adapter] / self.r[active_adapter]\\n42521:                self.scaling[active_adapter] /= scale\\n44199:        # scaling factor for each of the smaller block matrix\\n44896:            The alpha parameter for LoHa scaling.\\n45109:        self.scaling[adapter_name] = alpha / r\\n45152:                scale=torch.tensor(self.scaling[adapter_name]),\\n45160:                scale=torch.tensor(self.scaling[adapter_name]),\\n45441:                scaling = self.scaling[active_adapter]\\n45451:                output = output * scaling\\n46128:                        loras_A.append(current_adapter_lora_A.data * weight * target.scaling[adapter])\\n46184:                valid_weights.append(weight * target.scaling[adapter])\\n46253:            valid_weights.append(math.sqrt(weight * target.scaling[adapter]))\\n46434:            scaling = self.scaling[active_adapter]\\n46444:            output = output * scaling\\n46537:            The alpha parameter for Lora scaling.\\n46549:            sets the adapter scaling factor to `lora_alpha/math.sqrt(r)`, since it was proven to work better.\\n46629:                \\\" which sets the adapter scaling factor to `lora_alpha/math.sqrt(r)`, since it\\\"\\n46826:    other_param_names = (\\\"r\\\", \\\"lora_alpha\\\", \\\"scaling\\\", \\\"lora_dropout\\\")\\n46832:        self.scaling = {}\\n46901:            self.scaling[adapter_name] = lora_alpha / math.sqrt(r)\\n46903:            self.scaling[adapter_name] = lora_alpha / r\\n46957:            Sr /= self.scaling[adapter_name]\\n46963:            Sr /= self.scaling[adapter_name]\\n46974:        weight = weight.data - self.scaling[adapter_name] * lora_B @ lora_A\\n47007:        scaling = self.scaling[adapter_name]\\n47008:        dora_layer.update_layer(base_layer=self.get_base_layer(), lora_A=lora_A, lora_B=lora_B, scaling=scaling)\\n47019:        if adapter not in self.scaling:\\n47022:        self.scaling[adapter] = scale * self.lora_alpha[adapter] / self.r[adapter]\\n47032:            self.scaling[active_adapter] *= scale\\n47040:                self.scaling[active_adapter] = self.lora_alpha[active_adapter] / self.r[active_adapter]\\n47042:                self.scaling[active_adapter] /= scale\\n47091:            scaling = self.scaling[active_adapter]\\n47096:            lora_output = lora_B(lora_A(dropout(sub_batch))) * scaling\\n47174:                        # since delta_weight already includes scaling, set it to 1 here\\n\", \"stderr\": \"\", \"exit_code\": 0, \"output_clipped\": false}}"
+      },
+      {
+        "role": "user",
+        "content": "Initial observations have returned. Now call set_subgoal to declare one bounded objective and its completion condition. Further investigation must belong to that objective."
+      },
+      {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+          {
+            "function": {
+              "arguments": "{\"subgoal\": \"Resolve the final multiple-choice answer for \\\"In pissa, dora and loftq, which one supports scaling options?\\\" by re-examining the exact code for pissa, dora, and loftq scaling usage, then selecting the single best option (A/B/C/D) and producing the final JSON {answer, evidence}.\", \"reason\": \"This is my assigned_scope as the finalizer node: the three branch findings (B: pissa, C: dora, D: loftq) are available, and I must decide which option best matches the question's intent regarding \\\"supports scaling options.\\\" I need to verify the exact code to distinguish \\\"exposes a scaling parameter/option\\\" from \\\"consumes shared LoRA scaling.\\\"\", \"completion_condition\": \"I have inspected the exact code regions for pissa (pissa_init ~46942), dora (DoraLinearLayer/DoraConv2dLayer ~48319-48438, dora_init ~47007), and loftq (LoftQConfig ~46502), determined which methods support scaling options, selected exactly one option A/B/C/D, and produced the final JSON object with answer and evidence.\"}",
+              "name": "set_subgoal"
+            },
+            "id": "call_00_6zi8e5xm813kcws4kva8gz6q",
+            "type": "function"
+          }
+        ],
+        "provider_specific_fields": {
+          "refusal": null
+        }
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_00_6zi8e5xm813kcws4kva8gz6q",
+        "content": "{\"observation_id\": \"E:1:call_00_6zi8e5xm813kcws4kva8gz6q\", \"result\": {\"current_subgoal\": {\"subgoal\": \"Resolve the final multiple-choice answer for \\\"In pissa, dora and loftq, which one supports scaling options?\\\" by re-examining the exact code for pissa, dora, and loftq scaling usage, then selecting the single best option (A/B/C/D) and producing the final JSON {answer, evidence}.\", \"reason\": \"This is my assigned_scope as the finalizer node: the three branch findings (B: pissa, C: dora, D: loftq) are available, and I must decide which option best matches the question's intent regarding \\\"supports scaling options.\\\" I need to verify the exact code to distinguish \\\"exposes a scaling parameter/option\\\" from \\\"consumes shared LoRA scaling.\\\"\", \"completion_condition\": \"I have inspected the exact code regions for pissa (pissa_init ~46942), dora (DoraLinearLayer/DoraConv2dLayer ~48319-48438, dora_init ~47007), and loftq (LoftQConfig ~46502), determined which methods support scaling options, selected exactly one option A/B/C/D, and produced the final JSON object with answer and evidence.\"}}}"
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "read_dag",
+          "description": "Read all archived summaries, expand selected node_ids, or expand all with verbose=True.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "verbose": {
+                "type": "boolean"
+              },
+              "node_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "set_subgoal",
+          "description": "Select exactly one subgoal for this node.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "subgoal": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "completion_condition": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "subgoal",
+              "reason",
+              "completion_condition"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "spawn",
+          "description": "End this node and create next-stage nodes.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "nodes": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "assigned_scope": {
+                      "type": "string"
+                    },
+                    "sources": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "assigned_scope",
+                    "sources"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "nodes"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "yield",
+          "description": "End this node permanently.",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "function": {
+          "description": "Run bash in /testbed in an isolated Linux container, timeout 90 seconds, network disabled. No persistent sessions.",
+          "name": "execute_bash",
+          "parameters": {
+            "properties": {
+              "command": {
+                "description": "The bash command to execute. Can be empty to view additional logs when previous exit code is `-1`. Can be `ctrl+c` to interrupt the currently running process.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "type": "object"
+          }
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Custom editing tool for viewing, creating and editing files\n* State is persistent across command calls and discussions with the user\n* If `path` is a file, `view` displays the result of applying `cat -n`. If `path` is a directory, `view` lists non-hidden files and directories up to 2 levels deep\n* The `create` command cannot be used if the specified `path` already exists as a file\n* If a `command` generates a long output, it will be truncated and marked with `<response clipped>`\n* The `undo_edit` command will revert the last edit made to the file at `path`\n\nNotes for using the `str_replace` command:\n* The `old_str` parameter should match EXACTLY one or more consecutive lines from the original file. Be mindful of whitespaces!\n* If the `old_str` parameter is not unique in the file, the replacement will not be performed. Make sure to include enough context in `old_str` to make it unique\n* The `new_str` parameter should contain the edited lines that should replace the `old_str`\n Use absolute paths under /testbed.",
+          "name": "str_replace_editor",
+          "parameters": {
+            "properties": {
+              "command": {
+                "description": "The commands to run. Allowed options are: `view`, `create`, `str_replace`, `insert`, `undo_edit`.",
+                "enum": [
+                  "view",
+                  "create",
+                  "str_replace",
+                  "insert",
+                  "undo_edit"
+                ],
+                "type": "string"
+              },
+              "file_text": {
+                "description": "Required parameter of `create` command, with the content of the file to be created.",
+                "type": "string"
+              },
+              "insert_line": {
+                "description": "Required parameter of `insert` command. The `new_str` will be inserted AFTER the line `insert_line` of `path`.",
+                "type": "integer"
+              },
+              "new_str": {
+                "description": "Optional parameter of `str_replace` command containing the new string (if not given, no string will be added). Required parameter of `insert` command containing the string to insert.",
+                "type": "string"
+              },
+              "old_str": {
+                "description": "Required parameter of `str_replace` command containing the string in `path` to replace.",
+                "type": "string"
+              },
+              "path": {
+                "description": "Absolute path to file or directory, e.g. `/repo/file.py` or `/repo`.",
+                "type": "string"
+              },
+              "view_range": {
+                "description": "Optional parameter of `view` command when `path` points to a file. If none is given, the full file is shown. If provided, the file will be shown in the indicated line number range, e.g. [11, 12] will show lines 11 and 12. Indexing at 1 to start. Setting `[start_line, -1]` shows all lines from `start_line` to the end of the file.",
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "command",
+              "path"
+            ],
+            "type": "object"
+          }
+        },
+        "type": "function"
+      }
+    ],
+    "tool_choice": "auto"
+  },
+  "response": {
+    "id": "0217968164891460a5720dfd57fd83aed3bdbca02adba846392fb",
+    "created": 1796816490,
+    "model": "DeepSeek-V4.1-Flash",
+    "object": "chat.completion",
+    "choices": [
+      {
+        "finish_reason": "tool_calls",
+        "index": 0,
+        "message": {
+          "content": "Now let me examine the exact code regions for each method.",
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "function": {
+                "arguments": "{\"command\": \"sed -n '46940,46980p' /testbed/input/context.txt\"}",
+                "name": "execute_bash"
+              },
+              "id": "call_00_yz34n6s0j5rzcrqjoyzpkjtm",
+              "type": "function"
+            },
+            {
+              "function": {
+                "arguments": "{\"command\": \"sed -n '48319,48445p' /testbed/input/context.txt\"}",
+                "name": "execute_bash"
+              },
+              "id": "call_01_vmmq35n3izlzhe3hbmm9crcm",
+              "type": "function"
+            },
+            {
+              "function": {
+                "arguments": "{\"command\": \"sed -n '46502,46520p' /testbed/input/context.txt; echo \\\"=== dora_init ===\\\"; sed -n '47000,47012p' /testbed/input/context.txt\"}",
+                "name": "execute_bash"
+              },
+              "id": "call_02_o0uob10omqe5j4z6j8k0tivv",
+              "type": "function"
+            }
+          ],
+          "provider_specific_fields": {
+            "refusal": null
+          }
+        },
+        "provider_specific_fields": {}
+      }
+    ],
+    "usage": {
+      "completion_tokens": 194,
+      "prompt_tokens": 9662,
+      "total_tokens": 9856,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens_details": {
+        "cached_tokens": 6016
+      }
+    },
+    "service_tier": "default"
+  },
+  "elapsed_seconds": 1.9530000000013388
+}

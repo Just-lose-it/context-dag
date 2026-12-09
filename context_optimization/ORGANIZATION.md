@@ -1,6 +1,6 @@
 # 目录维护手册
 
-更新：2026-12-06。按职责存放代码；文件位置与是否提交Git分别判断。
+更新：2026-12-09。按职责存放代码；文件位置与是否提交Git分别判断。
 
 ## 五个入口
 
@@ -27,7 +27,7 @@ context_optimization/
 │   ├── oolong/
 │   └── browsecomp/
 ├── experiments/
-│   ├── codeqa/              # experiment、checkpoint、prompts、results、report
+│   ├── codeqa/              # general_dag/、common_loop/及rlm/（各50题）
 │   └── swe_gym/             # runner、protocol、prompts和离线验证
 ├── experiment_support/     # client、io、paths
 └── _local/
@@ -36,23 +36,26 @@ context_optimization/
     └── maintenance/        # 移动清单、校验与恢复依据
 ```
 
-## CodeQA正式结果
+## CodeQA实验结果
 
-[results/index.html](experiments/codeqa/results/index.html) 是唯一正式集合：30题、60次运行。完整逐题记录、轨迹、评分、提示词、配置、源码快照和分析保持原字节。
+当前入口为 [experiments/codeqa/README.md](experiments/codeqa/README.md)。目录按方法组织：
 
-第20和22题诊断重跑不替换正式结果；第22题原始32轮上限失败保留。前4题是探索样本，第1题早于提示示例修订；选项正确率和严格JSON合规单独报告。不能按重跑中较好的结果自动替换。
+- [general_dag/](experiments/codeqa/general_dag/README.md)：当前50题37/50（74%），用户指定替换4题正确重跑后的选择汇总，原汇总33/50；原30题19/30的完整设置与记录保存在其historical30/。
 
-最新认可报告为 `experiments/codeqa/report/codeqa_report_pdf_style.docx`。历史版本和排版输出本地归档，报告源文件保留。正式results不可作为新运行输出目录，分析脚本可能写入结果包，不能为了检查布局直接重新生成冻结报告。
+- [common_loop/](experiments/codeqa/common_loop/README.md)：50题，明确选项准确率30/50（60%）。
+- [rlm/](experiments/codeqa/rlm/README.md)：50题，明确选项准确率37/50（74%）；纯数字精确匹配35/50（70%）。
 
-当前控制器的导入、模块位置和源码快照清单已调整；不代表历史实验重新运行。历史实际代码仍以results/source_snapshot/和原始锁为准，其中旧路径不改写。prompt.lock的提示文本和General DAG源码校验继续生效。
+每个方法目录保存设置、样本清单、统一评分、逐题原始请求/响应与执行记录、源码快照、文件哈希及校验。输入集中在 [datasets/codeqa/final50/](datasets/codeqa/final50/README.md)，模型可见public与评分材料分离。实验结果按有效逻辑轨迹统计，不把逻辑tokens当作新增费用。
+
+General DAG当前50题及稳定性分析位于 [general_dag/](experiments/codeqa/general_dag/README.md)，原30题记录和设置完整保留在其historical30/。当前37/50包含用户指定的成功重跑选择，不当作独立单轮准确率。历史原始字节保留；临时缓存不保留。当前实验目录不混放旧版本、批次脚本、诊断报告或中间处理文件。
 
 ## 数据集与实验的划分
 
-CodeQA：prepare.py和sample*.py准备/选题；data.py校验正文；evaluation.py负责严格答案评分；environment.py、editor.py、tools.json提供只读输入与隔离环境。experiments/codeqa/只组织DAG/loop、预算、提示词、恢复和结果分析。
+CodeQA：prepare.py和sample*.py准备/选题；data.py校验正文；evaluation.py负责严格答案评分；environment.py、editor.py、tools.json提供只读输入与隔离环境。experiments/codeqa/按方法保存最终设置、源码与结果。
 
 SWE-Gym：datasets/swe_gym/environment.py提供Docker环境和官方测试评分，tools.py清洗工具定义，dag_loop/prepare.py负责筛选与环境资格检查；experiments/swe_gym/runner.py运行两种方法。旧中途交接专用脚本已停用归档，不因名字中含prepare或score就继续维护。
 
-所有已处理数据保留。CodeQA当前30题，以manifest为准。public输入与evaluator_only、参考补丁和答案隔离，评测材料不得挂载给模型。忽略规则按目录限定，不用全仓库*.json。
+所有已处理数据保留。CodeQA当前对照为50题，以datasets/codeqa/final50/manifest.json为准；原30题准备数据保留。public输入与evaluator_only、参考补丁和答案隔离，评测材料不得挂载给模型。忽略规则按目录限定，不用全仓库*.json。
 
 ## 六题本地交接实验
 

@@ -1,6 +1,8 @@
+当前50题输入见 [final50/](final50/README.md)，结果见 [CodeQA实验](../../experiments/codeqa/README.md)。下文记录原30题数据准备过程，保留作来源说明。
+
 > 当前职责：prepare/sample脚本与sampling保存准备和抽样；data.py校验正文；evaluation.py评分；environment.py/editor.py/tools.json定义只读输入环境。DAG/loop控制在../../experiments/codeqa/。
 
-> 2026-12-06现状：manifest.json已经注册30题；下文2题/4题描述属于早期准备历史。30题正文、评分材料、抽样记录和校验值全部保留。正式结果见../../experiments/codeqa/results/，旧运行已归档，不再按批次展示。
+> 2026-12-06现状：manifest.json已经注册30题；下文2题/4题描述属于早期准备历史。30题正文、评分材料、抽样记录和校验值全部保留。当前结果见../../experiments/codeqa/，旧运行已归档，不再按批次展示。
 
 # CodeQA: original tasks and frozen random supplements
 

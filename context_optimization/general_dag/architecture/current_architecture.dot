@@ -4,7 +4,7 @@ digraph GeneralDAG {
  edge [fontname="Microsoft YaHei", fontsize=12, color="#486587", arrowsize=0.7];
 
  input [label="输入 original_task\n题目、选项、约束、文件路径\n不是把完整代码文本塞入初始上下文", fillcolor="#e8f4f0", color="#5b9a86"];
- limits [label="CodeQA 外层适配器（本次参数）\n全局模型调用≤64：worker＋摘要＋finalizer\n环境调用≤80；最多12个节点\n每节点worker≤32轮；单次输出≤3072 token\n同一模型；thinking=disabled\n保存请求、响应、工具结果；调用故障原请求续接", shape=note, fillcolor="#fff8e8", color="#c7a05b", fontsize=13];
+ limits [label="CodeQA 外层适配器（本次参数）\n全局模型调用≤64：worker＋摘要＋finalizer\n环境调用不设次数上限；最多12个节点\n每节点worker≤30轮；单次输出≤3072 token\n同一模型；thinking=disabled\n保存请求、响应、工具结果；错误反馈与到限收尾", shape=note, fillcolor="#fff8e8", color="#c7a05b", fontsize=13];
  {rank=same; input; limits;}
 
  scheduler [label="DAG 调度器\n初始 frontier=[A]；每阶段冻结历史快照\n同阶段节点实际串行执行", fillcolor="#dfeaff", color="#557fc0"];
@@ -59,12 +59,13 @@ digraph GeneralDAG {
  next [shape=diamond, label="next_frontier\n有子节点吗？", fillcolor="#edf2f8"];
  barrier -> next [label="是"];
  next -> scheduler [label="有：进入下一阶段", constraint=false];
- final [label="Finalizer LLM\n输入：original_task＋全部已归档摘要\n仅可调用read_dag回查，不可操作环境或spawn\n多轮回查计入全局预算，受max_turns限制", fillcolor="#ffe9e6", color="#c8786c"];
+ final [label="Finalizer LLM\n输入：original_task＋全部已归档摘要\n可read_dag回查、spawn焦点补查；不可直接操作环境\n跨审查轮次共32轮；所有请求共享64次预算", fillcolor="#ffe9e6", color="#c8786c"];
  next -> final [label="没有"];
  archive -> final [style=dashed, label="按需读取指定或全部归档轨迹", constraint=false];
  final -> final [label="read_dag观测追加消息后继续决策", constraint=false];
  answer [label="返回最终答案\n外层评估器单独评分；标准答案不进入模型环境", fillcolor="#e8f4f0", color="#5b9a86"];
- final -> answer;
+ final -> scheduler [label="spawn：补查节点完成后重新审查", constraint=false, color="#9b7bc1"];
+ final -> answer [label="无需补查或预算不允许继续"];
  limits -> worker [style=dotted, constraint=false];
  limits -> sum [style=dotted, constraint=false];
  limits -> final [style=dotted, constraint=false];

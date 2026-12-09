@@ -28,11 +28,27 @@ complete trajectories. `read_dag(verbose=True)` expands all available archives;
 combining both arguments expands only the selected nodes. Workers can retrieve
 only previous-stage archives, including nodes outside their `sources` list.
 
-The finalizer starts with all archived summaries and can call only `read_dag`
-before answering. Each retrieval response is appended to its conversation; it
-cannot execute environment tools or create new nodes. Its model calls share the
-outer request budget and its loop is bounded by `max_turns`. This replaces the
-separate `read_trajectory` tool; the finalizer is no longer a single text-only call.
+The finalizer starts with all archived summaries and can use `read_dag` or
+`spawn`. Focused follow-up nodes investigate unresolved evidence or corrections;
+a new finalizer round then receives updated summaries and prior follow-up
+requests. The finalizer cannot execute environment tools directly. Its normal
+turn limit (`max_turns`, default 32) is shared across review rounds.
+
+The runtime enforces one task-wide model-call budget (`max_model_calls`, default
+64) covering workers, summaries, reviews, recovery and closing calls. Ordinary
+nodes have at most `worker_turn_limit` normal turns (default 30), additionally
+bounded by `max_turns`. At a local turn limit, one no-tool closing call is
+attempted within the remaining global budget. A worker is then summarized and
+archived; a finalizer closing answer ends the task. Exhausting the global budget
+can still prevent an answer.
+
+Malformed tool calls and execution errors return JSON feedback without replaying
+invalid control actions. Empty argument strings are accepted only for tools whose
+schemas declare no parameters. Invalid summaries receive validation feedback.
+Callbacks may mark a length-limited message with `_truncated=True`: incomplete
+JSON calls are not executed, incomplete final text is continued, and a complete
+unambiguous answer/evidence JSON object may finish. `response_utils.py` provides
+that extraction without reference answers. No transport retries are added here.
 
 `legacy_runtime.py` preserves the pre-memory General DAG for historical comparisons
 and frozen adapters. `test_legacy_runtime.py` covers its original semantics.

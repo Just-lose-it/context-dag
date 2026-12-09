@@ -23,7 +23,11 @@ def model_client(api_key, model, *, on_usage=None, max_tokens=2048):
             payload = json.load(connection)
         if on_usage is not None:
             on_usage(payload.get("usage") or {})
-        return payload["choices"][0]["message"]
+        choice = payload["choices"][0]
+        message = dict(choice["message"])
+        if choice.get("finish_reason") == "length":
+            message["_truncated"] = True
+        return message
 
     return complete
 

@@ -18,7 +18,7 @@ class MemoryTests(unittest.TestCase):
                 return {'content': json.dumps({'status': 'achieved', 'observation': 'State inspected',
                         'unresolved': [], 'evidence_ids': [ctx['node'] + ':0:offline']})}
             if messages[0]['content'] == module.FINALIZER_PROMPT:
-                self.assertEqual([t['function']['name'] for t in tools], ['read_dag'])
+                self.assertEqual([t['function']['name'] for t in tools], ['read_dag', 'spawn'])
                 self.assertEqual(len(json.loads(messages[1]['content'])['history']), 2)
                 return {'content': 'complete'}
             ctx = json.loads(messages[1]['content'])
@@ -56,7 +56,7 @@ class MemoryTests(unittest.TestCase):
                         'unresolved': ['task'], 'evidence_ids': []})}
             turn = sum(m['role'] == 'assistant' for m in messages)
             if messages[0]['content'] == module.FINALIZER_PROMPT:
-                self.assertEqual([t['function']['name'] for t in tools], ['read_dag'])
+                self.assertEqual([t['function']['name'] for t in tools], ['read_dag', 'spawn'])
                 self.assertEqual(len(ctx['history']), 3)
                 if turn:
                     args, ids, expanded = queries[turn - 1]
@@ -113,9 +113,9 @@ class MemoryTests(unittest.TestCase):
         from context_optimization.general_dag.runtime import function_tool
         executed = []
         tool = function_tool('inspect', 'Generic environment observation', {}, [])
-        replies = iter([action('inspect'), action('inspect')])
-        with self.assertRaisesRegex(RuntimeError, 'ReAct turn limit'):
-            build([tool], lambda *a: executed.append(a)).run('A generic non-coding goal', lambda *a: next(replies), max_turns=2)
+        replies = iter([action('inspect'), action('inspect'), {'content': 'Partial finding'},
+                        {'content': json.dumps({'status': 'incomplete', 'observation': 'Partial finding', 'unresolved': ['Need review'], 'evidence_ids': []})}, {'content': 'done'}])
+        self.assertEqual(build([tool], lambda *a: executed.append(a)).run('A generic non-coding goal', lambda *a: next(replies), max_turns=2), 'done')
         self.assertEqual(len(executed), 1)
 
     def test_completed_subgoal_cannot_execute_more_work(self):
@@ -123,9 +123,10 @@ class MemoryTests(unittest.TestCase):
         executed = []
         tool = function_tool('inspect', 'Generic observation', {}, [])
         replies = iter([action('set_subgoal', subgoal='Inspect', reason='Observe', completion_condition='Observation returned'),
-                        action('inspect'), action('check_subgoal', complete=True, reason='Observed'), action('inspect')])
-        with self.assertRaisesRegex(RuntimeError, 'ReAct turn limit'):
-            build([tool], lambda *a: executed.append(a)).run('Generic goal', lambda *a: next(replies), max_turns=4)
+                        action('inspect'), action('check_subgoal', complete=True, reason='Observed'), action('inspect'),
+                        {'content': 'Partial finding'},
+                        {'content': json.dumps({'status': 'incomplete', 'observation': 'Partial finding', 'unresolved': ['Need review'], 'evidence_ids': []})}, {'content': 'done'}])
+        self.assertEqual(build([tool], lambda *a: executed.append(a)).run('Generic goal', lambda *a: next(replies), max_turns=4), 'done')
         self.assertEqual(len(executed), 1)
 
     def test_invalid_lifecycle_and_evidence(self):
@@ -137,8 +138,16 @@ class MemoryTests(unittest.TestCase):
             ([select, action('yield'), {'content': json.dumps({'status': 'achieved', 'observation': 'Claim', 'unresolved': [], 'evidence_ids': []})}], 'requires observed evidence'),
         ]:
             with self.subTest(pattern=pattern):
+                if pattern == 'Declare':
+                    replies = replies + [select, action('yield')]
+                elif pattern == 'Cannot replace':
+                    replies = replies + [action('yield')]
+                replies = replies + [{'content': json.dumps({'status': 'incomplete', 'observation': 'Recorded finding', 'unresolved': ['Need review'], 'evidence_ids': []})}, {'content': 'done'}]
                 queue = iter(replies)
-                with self.assertRaisesRegex(ValueError, pattern):
-                    build([], None).run('goal', lambda *a: next(queue))
+                trace = []
+                self.assertEqual(build([], None).run('goal', lambda *a: next(queue), trace=trace), 'done')
+                errors = [e['output']['message'] for e in trace if e['event'] == 'tool_error']
+                errors += [e['error'] for e in trace if e['event'] == 'summary_error']
+                self.assertTrue(any(pattern in error for error in errors))
 
 if __name__ == '__main__': unittest.main()
