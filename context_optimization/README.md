@@ -78,14 +78,17 @@ python -m pytest -q context_optimization/general_dag
 
 ## CodeQA实验结果
 
-两种方法对同一组50道Code Repository Understanding题目作答，使用DeepSeek-V4.1-Flash，关闭思考，temperature=0，单次输出上限3072 tokens。主指标使用同一明确最终选项提取程序。
+三种方法对同一组50道Code Repository Understanding题目作答，使用DeepSeek-V4.1-Flash，关闭思考，temperature=0，单次输出上限3072 tokens。明确最终选项评分已用同一提取程序交叉核验。
 
 | 方法 | 明确选项正确 | 模型调用 | 逻辑tokens |
 | --- | ---: | ---: | ---: |
+| General DAG | 37/50（74%） | 1,088 | 11,712,007 |
 | Common loop | 30/50（60%） | 458 | 5,605,662 |
 | RLM | 37/50（74%） | 749 | 47,580,260 |
 
-Common loop保留单一消息上下文，通过隔离工具环境读取代码文本；RLM采用论文公开提示词、固定版本运行时和LocalREPL，depth=1。两种控制器的预算、环境与终止方式见各自设置。这是端到端描述性结果，不据此单独归因上下文管理收益；逻辑tokens不等同新增费用。
+General DAG通过子目标节点、自动摘要和可补查的finalizer完成任务；Common loop保留单一消息上下文，通过隔离工具环境读取代码文本；RLM采用论文公开提示词、固定版本运行时和LocalREPL，depth=1。三种控制器的预算、环境与终止方式见各自设置。
+
+General DAG的37/50包含用户指定纳入的第7、10、14、22题成功重跑结果，替换前为33/50；它是定向重跑后的选择汇总，不是一次全新独立运行。表中调用及tokens只统计各方法入选的逻辑轨迹，不包含General DAG未入选的重跑和其他历史开销，也不等同新增费用。这些端到端描述性结果不用于单独归因上下文管理收益或判断稳定性。
 
 - [General DAG当前50题与稳定性分析](experiments/codeqa/general_dag/README.md)（原30题完整记录在其historical30/）
 - [实验总览](experiments/codeqa/README.md)
