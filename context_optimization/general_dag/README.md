@@ -22,6 +22,14 @@ and may expand previous-stage trajectories. Nodes execute serially behind stage
 barriers; independent scopes do not imply actual parallel execution. `sources`
 contains existing node IDs, never evidence IDs or future sibling IDs.
 
+`spawn` children contain only `assigned_scope` and `sources`; the runtime assigns
+IDs in creation order (`A` is the root, followed by `B` ... `Z`, `AA`, ...).
+Worker and finalizer spawns share the same sequence. Read the returned `created`
+IDs and `nodes` metadata instead of predicting labels. The complete batch is
+validated before any nodes or labels are allocated; rejected requests consume no
+labels. Model-selected child `id` fields are rejected. Spawn trace events retain
+the original `request_arguments` and the assigned IDs in `arguments.nodes`.
+
 `read_dag()` returns graph metadata and every available archived summary.
 `read_dag(node_ids=[...])` selects archived nodes and returns their summaries and
 complete trajectories. `read_dag(verbose=True)` expands all available archives;

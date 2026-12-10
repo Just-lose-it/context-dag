@@ -14,8 +14,8 @@ def action(name, **args):
             'function': {'name': name, 'arguments': json.dumps(args)}}]}
 
 
-def child(node_id, sources=None, scope='Verify the earlier finding against fresh evidence'):
-    return {'id': node_id, 'assigned_scope': scope, 'sources': sources or ['A']}
+def child(sources=None, scope='Verify the earlier finding against fresh evidence'):
+    return {'assigned_scope': scope, 'sources': sources or ['A']}
 
 
 def summarize(ctx):
@@ -40,9 +40,9 @@ class ContinuationTests(unittest.TestCase):
             if turn == 0:
                 return action('set_subgoal', subgoal='Check upstream evidence', reason='Validate earlier finding', completion_condition='Specific issue identified')
             if ctx['node'] == 'A':
-                return action('spawn', nodes=[child('B', ['A'], 'Check A for missing evidence')])
+                return action('spawn', nodes=[child(['A'], 'Check A for missing evidence')])
             if ctx['node'] == 'B':
-                return action('spawn', nodes=[child('C', ['A', 'B'], 'A omitted the optimizer construction path; inspect that path and correct A with code evidence')])
+                return action('spawn', nodes=[child(['A', 'B'], 'A omitted the optimizer construction path; inspect that path and correct A with code evidence')])
             self.assertIn('correct A', ctx['assigned_scope'])
             self.assertEqual(ctx['sources'], ['A', 'B'])
             return action('yield')
@@ -61,7 +61,7 @@ class ContinuationTests(unittest.TestCase):
             turn = sum(m['role'] == 'assistant' for m in messages)
             if messages[0]['content'] == module.FINALIZER_PROMPT:
                 if ctx['finalizer_round'] == 1:
-                    return action('spawn', nodes=[child('B', scope='Recheck parser evidence'), child('C', scope='Recheck factory evidence')])
+                    return action('spawn', nodes=[child(scope='Recheck parser evidence'), child(scope='Recheck factory evidence')])
                 self.assertEqual([m['node_id'] for m in ctx['history']], ['A', 'B', 'C'])
                 return {'content': 'Both follow-up branches reviewed'}
             if ctx['node'] == 'C':
@@ -94,9 +94,9 @@ class ContinuationTests(unittest.TestCase):
                 self.assertEqual(len(ctx['history']), round_id + 1)
                 self.assertEqual(len(ctx['finalizer_handoffs']), round_id - 1)
                 if round_id == 1:
-                    return action('read_dag', node_ids=['B']) if turn == 0 else action('spawn', nodes=[child('C', ['A', 'B'], scope)])
+                    return action('read_dag', node_ids=['B']) if turn == 0 else action('spawn', nodes=[child(['A', 'B'], scope)])
                 if round_id == 2:
-                    return action('spawn', nodes=[child('D', ['C'], 'Independently validate C using the live environment')])
+                    return action('spawn', nodes=[child(['C'], 'Independently validate C using the live environment')])
                 return {'content': 'Final answer based on corrected and validated evidence'}
             node = ctx['node']
             if node == 'C':
@@ -109,7 +109,7 @@ class ContinuationTests(unittest.TestCase):
             if turn == 0:
                 return action('set_subgoal', subgoal='Verify finding', reason='Conflicting evidence', completion_condition='Evidence checked')
             if node == 'A':
-                return action('spawn', nodes=[child('B')])
+                return action('spawn', nodes=[child()])
             if node == 'D':
                 if turn == 1:
                     return action('inspect')
@@ -125,10 +125,10 @@ class ContinuationTests(unittest.TestCase):
         self.assertEqual(len([e for e in trace if e['event'] == 'conclude']), 1)
 
     def test_rejected_spawn_is_atomic_and_finalizer_can_recover(self):
-        bad_batches = [[], [child('A')], [child('B', ['missing'])],
-                      [child('B'), child('B')], [child('B'), child('C', ['missing'])],
-                      [child('B', scope='')], [child('finalizer')],
-                      [{'id': 'B', 'assigned_scope': 'Check', 'sources': ['A'], 'extra': 1}],
+        bad_batches = [[], [{'id': 'A', **child()}], [child(['missing'])],
+                      [{'id': 'B', **child()}, {'id': 'B', **child()}],
+                      [child(), child(['missing'])], [child(scope='')],
+                      [{'id': 'finalizer', **child()}], [{**child(), 'extra': 1}],
                       [None]]
         for children in bad_batches:
             with self.subTest(children=children):
@@ -163,7 +163,7 @@ class ContinuationTests(unittest.TestCase):
                 if messages[-1]['role'] == 'tool':
                     self.assertIn('budget', json.loads(messages[-1]['content'])['result']['error'])
                     return {'content': 'Budget prevents verification; gap remains'}
-                return action('spawn', nodes=[child('B')])
+                return action('spawn', nodes=[child()])
             return action('set_subgoal', subgoal='Check', reason='Scope', completion_condition='Done') if len(messages) == 2 else action('yield')
 
         self.assertIn('gap remains', module.run('goal', complete, max_nodes=1))
@@ -182,7 +182,7 @@ class ContinuationTests(unittest.TestCase):
             if messages[0]['content'] == module.FINALIZER_PROMPT:
                 self.assertEqual([t['function']['name'] for t in tools], ['read_dag', 'spawn'])
                 if turn == 0:
-                    reply = action('spawn', nodes=[child('B')])
+                    reply = action('spawn', nodes=[child()])
                     other = action('inspect')['tool_calls'][0]
                     other['id'] = 'second'
                     reply['tool_calls'].append(other)
@@ -211,8 +211,8 @@ class ContinuationTests(unittest.TestCase):
             if messages[0]['content'] == module.FINALIZER_PROMPT:
                 reviews.append(ctx['finalizer_round'])
                 if ctx['finalizer_round'] == 1:
-                    return action('spawn', nodes=[child('B')])
-                return action('spawn', nodes=[child('C', ['B'])])
+                    return action('spawn', nodes=[child()])
+                return action('spawn', nodes=[child(['B'])])
             return action('set_subgoal', subgoal='Check', reason='Scope', completion_condition='Done') if len(messages) == 2 else action('yield')
 
         with self.assertRaisesRegex(RuntimeError, 'finalizer exceeded'):

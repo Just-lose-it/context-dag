@@ -35,7 +35,7 @@ class MemoryTests(unittest.TestCase):
                 if node == 'B':
                     self.assertTrue(json.loads(next(m['content'] for m in reversed(messages) if m['role'] == 'tool'))['result']['trajectories']['A'])
                 return action('set_subgoal', subgoal='Inspect state', reason='Find available evidence', completion_condition='State read')
-            return action('spawn', nodes=[{'id': 'B', 'assigned_scope': '', 'sources': ['A']}]) if node == 'A' else action('yield')
+            return action('spawn', nodes=[{'assigned_scope': '', 'sources': ['A']}]) if node == 'A' else action('yield')
         self.assertEqual(module.run('goal', complete), 'complete')
 
     def test_read_modes_and_finalizer_retrieval(self):
@@ -87,7 +87,7 @@ class MemoryTests(unittest.TestCase):
             if turn == 0:
                 return action('set_subgoal', subgoal='Local', reason='Scope', completion_condition='Done')
             if node == 'A':
-                return action('spawn', nodes=[{'id': i, 'assigned_scope': i, 'sources': ['A']} for i in ['B', 'C']])
+                return action('spawn', nodes=[{'assigned_scope': i, 'sources': ['A']} for i in ['B', 'C']])
             return action('yield')
         trace = []
         self.assertEqual(module.run('goal', complete, trace=trace), 'resolved')

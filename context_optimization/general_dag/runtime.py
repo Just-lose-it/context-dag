@@ -46,6 +46,27 @@ SUMMARY_PROMPT = '''Summarize this node's recorded trajectory relative to its de
 FINALIZER_PROMPT = 'Answer original_task using the subgoal summaries. Distinguish verified completion from unresolved requirements. Do not claim success without supporting observations. When summaries conflict or supporting evidence needs checking, use read_dag to retrieve complete recorded interactions. read_dag: Without arguments, read all archived node summaries; with node_ids, read only their summaries and complete trajectories; with verbose=True, read all archived node summaries and complete trajectories.'
 FINALIZER_PROMPT += ' If new investigation, correction, or verification is needed, call spawn separately to create focused follow-up nodes rather than issuing a final answer. For each node, state the specific issue and required evidence in assigned_scope and provide relevant archived node IDs in sources. Directly return a final answer if no further follow-up is needed or the available budget prevents it.'
 
+# Node labels are owned by the runtime, not by the model.
+for example_id in ('B', 'C'):
+    WORKER_PROMPT = WORKER_PROMPT.replace('{"id":"' + example_id + '","assigned_scope":', '{"assigned_scope":')
+WORKER_PROMPT = WORKER_PROMPT.replace(
+    'Provide relevant source node IDs.',
+    'Provide relevant existing source node IDs. The runtime assigns new node IDs automatically; '
+    'omit id from each child. Read the actual IDs from spawn results or read_dag.')
+FINALIZER_PROMPT += ' New node IDs are assigned automatically; submit only assigned_scope and sources for each child.'
+
+
+def node_id_for_index(index):
+    """Zero-based, deterministic labels: A..Z, AA..AZ, BA..."""
+    if type(index) is not int or index < 0:
+        raise ValueError('Node index must be a non-negative integer')
+    label = ''
+    number = index + 1
+    while number:
+        number, remainder = divmod(number - 1, 26)
+        label = chr(65 + remainder) + label
+    return label
+
 
 def build(env_tools, execute):
     from types import SimpleNamespace
@@ -60,10 +81,10 @@ def build(env_tools, execute):
                       {k: string for k in ('subgoal', 'reason', 'completion_condition')}, ['subgoal', 'reason', 'completion_condition']),
         function_tool('check_subgoal', 'Evaluate the original completion condition from observed evidence.',
                       {'complete': {'type': 'boolean'}, 'reason': string}, ['complete', 'reason']),
-        function_tool('spawn', 'End this node and create next-stage nodes.',
+        function_tool('spawn', 'End this node and create next-stage nodes. Runtime assigns unique IDs in request order; provide only assigned_scope and sources.',
                       {'nodes': {'type': 'array', 'minItems': 1, 'items': {'type': 'object',
-                       'properties': {'id': string, 'assigned_scope': string, 'sources': strings},
-                       'required': ['id', 'assigned_scope', 'sources'], 'additionalProperties': False}}}, ['nodes']),
+                       'properties': {'assigned_scope': string, 'sources': strings},
+                       'required': ['assigned_scope', 'sources'], 'additionalProperties': False}}}, ['nodes']),
         function_tool('yield', 'End this node permanently.', {}, []),
     ] + env_tools
     module.TOOLS = tools
@@ -173,21 +194,20 @@ def build(env_tools, execute):
         def spawn_nodes(children, valid_sources, stage):
             if not isinstance(children, list) or not children or len(nodes) + len(children) > max_nodes:
                 raise ValueError('Invalid spawn size or node budget exhausted')
-            ids = set(nodes)
             for child in children:
-                if not isinstance(child, dict) or set(child) != {'id', 'assigned_scope', 'sources'}:
-                    raise ValueError('Each child requires id, assigned_scope and sources')
-                i, scope, sources = child['id'], child['assigned_scope'], child['sources']
-                if not isinstance(i, str) or not i.strip() or i in ids or i == 'finalizer':
-                    raise ValueError('Invalid child ID')
+                if not isinstance(child, dict) or set(child) != {'assigned_scope', 'sources'}:
+                    raise ValueError('Each child requires only assigned_scope and sources; node IDs are assigned automatically')
+                scope, sources = child['assigned_scope'], child['sources']
                 if not isinstance(scope, str) or (len(children) > 1 and not scope.strip()):
                     raise ValueError('Parallel nodes require bounded scopes')
                 if not isinstance(sources, list) or any(not isinstance(i, str) or i not in valid_sources for i in sources):
                     raise ValueError('Invalid sources')
-                ids.add(i)
-            for child in children:
+            # Validate the entire batch before inserting or consuming any label.
+            assigned = [{'id': node_id_for_index(len(nodes) + offset), **deepcopy(child)}
+                        for offset, child in enumerate(children)]
+            for child in assigned:
                 nodes[child['id']] = {**deepcopy(child), 'stage': stage, 'status': 'pending'}
-            return [child['id'] for child in children]
+            return [child['id'] for child in assigned]
         while True:
             while frontier:
                 stage_ids = set(nodes)
@@ -272,10 +292,16 @@ def build(env_tools, execute):
                                     if subgoal is None: raise ValueError('Declare a subgoal before ending')
                                     children = args.get('nodes', [])
                                     if name == 'spawn':
-                                        next_frontier.extend(spawn_nodes(children, stage_ids, node['stage'] + 1))
+                                        created = spawn_nodes(children, stage_ids, node['stage'] + 1)
+                                        next_frontier.extend(created)
                                     node['status'] = 'expanded' if name == 'spawn' else 'yielded'
-                                    event(event=name, node=node_id, arguments=args)
                                     result = {'ended': True}
+                                    if name == 'spawn':
+                                        assigned = [{k: deepcopy(nodes[i][k]) for k in ('id', 'assigned_scope', 'sources')} for i in created]
+                                        event(event=name, node=node_id, arguments={'nodes': assigned}, request_arguments=deepcopy(args))
+                                        result.update(created=created, nodes=assigned)
+                                    else:
+                                        event(event=name, node=node_id, arguments=args)
                                     terminal = True
                                 elif name in env_names:
                                     execution_started = True
@@ -359,10 +385,12 @@ def build(env_tools, execute):
                                     raise ValueError('Finalizer follow-up nodes require a focused assigned_scope')
                                 stage = max(n['stage'] for n in nodes.values()) + 1
                                 frontier = spawn_nodes(children, set(archives), stage)
-                                handoff = {'round': finalizer_round, 'nodes': deepcopy(children)}
+                                assigned = [{k: deepcopy(nodes[i][k]) for k in ('id', 'assigned_scope', 'sources')} for i in frontier]
+                                handoff = {'round': finalizer_round, 'nodes': assigned}
                                 finalizer_handoffs.append(handoff)
-                                event(event='spawn', node='finalizer', round=finalizer_round, arguments=args)
-                                result = {'ended': True, 'created': frontier}
+                                event(event='spawn', node='finalizer', round=finalizer_round,
+                                      arguments={'nodes': assigned}, request_arguments=deepcopy(args))
+                                result = {'ended': True, 'created': frontier, 'nodes': assigned}
                         except (TypeError, ValueError) as exc:
                             result = {'error': str(exc)}
                     output = {'observation_id': f'finalizer:{turn}:{call["id"]}', 'result': result}

@@ -64,7 +64,7 @@ class BudgetTests(unittest.TestCase):
             if ctx.get('purpose') == 'subgoal_summary':
                 return summarize(ctx)
             if messages[0]['content'] == module.FINALIZER_PROMPT:
-                return action('spawn', nodes=[child('B')]) if ctx['finalizer_round'] == 1 else {'content': 'done'}
+                return action('spawn', nodes=[child()]) if ctx['finalizer_round'] == 1 else {'content': 'done'}
             return action('set_subgoal', subgoal='Check', reason='Scope', completion_condition='Done') if len(messages) == 2 else action('yield')
 
         with self.assertRaisesRegex(RuntimeError, '^model_budget_exhausted$'):

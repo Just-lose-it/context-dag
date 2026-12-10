@@ -11,7 +11,7 @@ from context_optimization.general_dag.test_continuation import action, child, su
 
 
 class RecoveryTests(unittest.TestCase):
-    def test_invalid_child_id_is_feedback_then_repaired(self):
+    def test_model_selected_child_id_is_feedback_then_repaired(self):
         module = build([], None)
         trace = []
         worker_turn = {}
@@ -27,13 +27,16 @@ class RecoveryTests(unittest.TestCase):
             if turn == 1:
                 return action('set_subgoal', subgoal='Inspect', reason='Evidence', completion_condition='Finding recorded')
             if node == 'A':
-                return action('spawn', nodes=[child('A' if turn == 2 else 'B')])
+                request = child()
+                if turn == 2:
+                    request['id'] = 'A'
+                return action('spawn', nodes=[request])
             return action('yield')
         self.assertEqual(module.run('task', complete, trace=trace), 'done')
         self.assertEqual([e['node'] for e in trace if e['event'] == 'archive'], ['A', 'B'])
         errors = [e for e in trace if e['event'] == 'tool_error']
         self.assertEqual(len(errors), 1)
-        self.assertIn('Invalid child ID', errors[0]['output']['message'])
+        self.assertIn('node IDs are assigned automatically', errors[0]['output']['message'])
         self.assertEqual(sum(e['event'] == 'spawn' for e in trace), 1)
 
     def test_environment_exception_is_returned_then_model_can_retry(self):
