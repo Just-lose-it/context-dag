@@ -1,0 +1,12 @@
+{
+  "tool": "execute_bash",
+  "arguments": {
+    "command": "cd /testbed && python - <<'EOF'\nimport torch\nfrom monai.losses.ssim_loss import SSIMLoss\n\n# (1) exact issue repro\nx = torch.ones([1,1,10,10])/2\ny = torch.ones([1,1,10,10])/2\ny.requires_grad_(True)\ndata_range = x.max().unsqueeze(0)\nloss = SSIMLoss(spatial_dims=2)(x,y,data_range)\nprint(\"issue repro loss.requires_grad =\", loss.requires_grad)\nloss.backward()\nprint(\"y.grad is not None:\", y.grad is not None, \"finite:\", bool(torch.isfinite(y.grad).all()), \"value:\", y.grad.item())\n\n# (4) multi-batch/multi-channel 3D\nx3 = torch.rand([3,3,10,10,10])\ny3 = torch.rand([3,3,10,10,10]); y3.requires_grad_(True)\ndr3 = x3.max().unsqueeze(0)\nl3 = SSIMLoss(spatial_dims=3)(x3,y3,dr3)\nprint(\"3D multi-batch loss.requires_grad =\", l3.requires_grad, \"value:\", l3.item())\nl3.backward()\nprint(\"3D y.grad not None:\", y3.grad is not None, \"finite:\", bool(torch.isfinite(y3.grad).all()), \"nonzero:\", bool((y3.grad!=0).any()))\n\n# (5) empty batch ValueError\ntry:\n    SSIMLoss(spatial_dims=2)(torch.zeros([0,1,10,10]), torch.zeros([0,1,10,10]), torch.tensor([1.0]))\n    print(\"empty-batch: NO ERROR (FAIL)\")\nexcept ValueError as e:\n    print(\"empty-batch ValueError raised:\", e)\nexcept Exception as e:\n    print(\"empty-batch raised other:\", type(e).__name__, e)\nEOF"
+  },
+  "result": {
+    "stdout": "issue repro loss.requires_grad = True\n",
+    "stderr": "Traceback (most recent call last):\n  File \"<stdin>\", line 12, in <module>\nValueError: only one element tensors can be converted to Python scalars\n",
+    "exit_code": 1,
+    "output_clipped": false
+  }
+}

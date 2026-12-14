@@ -4,6 +4,7 @@
 - CodeQA当前结果按方法保存在 `experiments/codeqa/common_loop/` 和 `experiments/codeqa/rlm/`，各50题。只展示最终设置与结果；原始请求、响应、评分与哈希不得改写。General DAG当前50题选择汇总保存在 `experiments/codeqa/general_dag/`，原30题完整实验位于其 `historical30/`，设置、原始记录不得删除或移出该方法入口。
 - 六题交接实验在 `_local/summary_handoff/`，以 `selection.json` 的用户取舍为准；不是当前在线General DAG的成绩。
 - `_local/` 和已处理大型数据本地保留；归档不等于删除。未经明确要求不永久删除历史记录。
+- 后续探索的选定轨迹按数据集/方法保存在 `experiments/`，统一入口为 `experiments/README.md`，选择清单为 `experiments/trajectory_selection.json`。同题同方法只收录最后一次实际执行且接口合格的结构/prompt版本；不按成功择优，旧轮次留在 `_local/`。CodeQA后续两题独立放 `general_dag/followup/`，不改写既有50题汇总。试验源码仅作为证据快照，不自动合入主实现。
 - 新运行使用独立目录，记录实际代码、配置和样本依据。不自动择优替换正式结果。
 - 保持模型输入与评测材料隔离；不批量改写冻结日志中的旧路径和哈希。
 - 数据集准备、校验、环境与评分代码放 `datasets/<dataset>/`；实验方法、预算、提示词放 `experiments/<dataset>/`；公共代码放 `experiment_support/`。停用代码进入 `_local/archive/`，不保留旧命名的转发模块。

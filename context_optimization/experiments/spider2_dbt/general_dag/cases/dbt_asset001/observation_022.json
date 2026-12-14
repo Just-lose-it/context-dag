@@ -1,0 +1,12 @@
+{
+  "tool": "execute_bash",
+  "arguments": {
+    "command": "cd /testbed/project && for f in stg_executions stg_quotes stg_market_trades stg_sentiment bar_executions positions_shares bar_quotes benchmarks explore; do echo \"=== $f.sql ===\"; cat models/$f.sql; echo; done"
+  },
+  "result": {
+    "stdout": "=== stg_executions.sql ===\nselect x.*  from {{ source('asset_mgmt', 'trades') }} x\r\n\n=== stg_quotes.sql ===\nselect * from {{ source('asset_mgmt', 'quotes') }}\r\n\n=== stg_market_trades.sql ===\nselect * from {{ source('asset_mgmt', 'market_trades') }}\r\n\n=== stg_sentiment.sql ===\nselect *  from {{ source('asset_mgmt', 'sentiment') }} \r\n\n=== bar_executions.sql ===\nselect \r\n    date, \r\n    concat(ticker, ts) as tt_key, \r\n    ts, \r\n    ticker, \r\n    aggregate_qty\r\nfrom (\r\n    select \r\n        cast(ts as date) as date, \r\n        ts::timestamp as ts,\r\n        ticker,\r\n        sum(case when side_cd = 'B' then quantity else -1 * quantity end) as aggregate_qty\r\n    from {{ ref('stg_executions') }}\r\n\r\n    group by \r\n        cast(ts as date), \r\n        ts::timestamp,\r\n        ticker\r\n) as foo\r\n\n=== positions_shares.sql ===\nselect date, tt_key, ts, ticker, sum(aggregate_qty) over (partition by ticker order by ts) shares\r\nfrom \r\n{{ ref('bar_executions')}}\n=== bar_quotes.sql ===\nselect\n    date,\n    concat(ticker, cast(max(ts) as timestamp)) as tt_key,\n    max(ts)::timestamp as ts,\n    ticker,\n    avg(bid_pr) as avg_bid_pr,\n    avg(ask_pr) as avg_ask_pr,\n    avg((bid_pr + ask_pr) / 2.0) as avg_mid_pr\nfrom {{ ref('stg_quotes') }}\ngroup by\n    date,\n    ticker\n\n=== benchmarks.sql ===\nselect x.*, dollar_value / agg_quantity as vwap\r\nfrom (\r\n    select \r\n        ticker, \r\n        event_ts, \r\n        sum(size) over (partition by ticker order by event_ts) as agg_quantity, \r\n        sum(size * price) over (partition by ticker order by event_ts) as dollar_value,\r\n        avg(price) over (partition by ticker order by extract(epoch from event_ts) range between 20 preceding and current row) as sma\r\n    from {{ ref('stg_market_trades') }} \r\n) x\r\n\n=== explore.sql ===\nselect * from {{ref('stg_sentiment')}}\n",
+    "stderr": "",
+    "exit_code": 0,
+    "output_clipped": false
+  }
+}

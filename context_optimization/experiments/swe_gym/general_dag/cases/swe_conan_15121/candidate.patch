@@ -1,0 +1,95 @@
+diff --git a/conans/model/conan_file.py b/conans/model/conan_file.py
+index d480d37..55e808e 100644
+--- a/conans/model/conan_file.py
++++ b/conans/model/conan_file.py
+@@ -317,8 +317,8 @@ class ConanFile:
+         assert self.generators_folder is not None, "`generators_folder` is `None`"
+         return Path(self.generators_folder)
+ 
+-    def run(self, command, stdout=None, cwd=None, ignore_errors=False, env="", quiet=False,
+-            shell=True, scope="build"):
++    def run(self, command, stdout=None, stderr=None, cwd=None, ignore_errors=False, env="",
++            quiet=False, shell=True, scope="build"):
+         # NOTE: "self.win_bash" is the new parameter "win_bash" for Conan 2.0
+         command = self._conan_helpers.cmd_wrapper.wrap(command, conanfile=self)
+         if env == "":  # This default allows not breaking for users with ``env=None`` indicating
+@@ -332,7 +332,7 @@ class ConanFile:
+         from conans.util.runners import conan_run
+         if not quiet:
+             ConanOutput().writeln(f"{self.display_name}: RUN: {command}", fg=Color.BRIGHT_BLUE)
+-        retcode = conan_run(wrapped_cmd, cwd=cwd, stdout=stdout, shell=shell)
++        retcode = conan_run(wrapped_cmd, cwd=cwd, stdout=stdout, stderr=stderr, shell=shell)
+         if not quiet:
+             ConanOutput().writeln("")
+ 
+diff --git a/conans/test/functional/conanfile/runner_test.py b/conans/test/functional/conanfile/runner_test.py
+index 9144dc4..4661a6f 100644
+--- a/conans/test/functional/conanfile/runner_test.py
++++ b/conans/test/functional/conanfile/runner_test.py
+@@ -56,3 +56,66 @@ class Pkg(ConanFile):
+         client.save({"conanfile.py": conanfile})
+         client.run("source .")
+         self.assertIn('conanfile.py: Buffer got msgs Hello', client.out)
++
++    def test_custom_stream_stderr(self):
++        conanfile = textwrap.dedent("""
++            from io import StringIO
++            from conan import ConanFile
++            class Pkg(ConanFile):
++                def source(self):
++                    my_buf = StringIO()
++                    self.run('echo Hello >&2', stderr=my_buf)
++                    self.output.info("Buffer got msgs {}".format(my_buf.getvalue()))
++        """)
++        client = TestClient()
++        client.save({"conanfile.py": conanfile})
++        client.run("source .")
++        self.assertIn('conanfile.py: Buffer got msgs Hello', client.out)
++
++    def test_custom_stream_stdout_stderr_independent(self):
++        conanfile = textwrap.dedent("""
++            from io import StringIO
++            from conan import ConanFile
++            class Pkg(ConanFile):
++                def source(self):
++                    out_buf = StringIO()
++                    err_buf = StringIO()
++                    self.run('echo OUT && echo ERR >&2', stdout=out_buf, stderr=err_buf)
++                    self.output.info("OUT got [{}]".format(out_buf.getvalue().strip()))
++                    self.output.info("ERR got [{}]".format(err_buf.getvalue().strip()))
++        """)
++        client = TestClient()
++        client.save({"conanfile.py": conanfile})
++        client.run("source .")
++        self.assertIn('conanfile.py: OUT got [OUT]', client.out)
++        self.assertIn('conanfile.py: ERR got [ERR]', client.out)
++
++    def test_stderr_default_goes_to_output(self):
++        conanfile = textwrap.dedent("""
++            from conan import ConanFile
++            class Pkg(ConanFile):
++                def source(self):
++                    self.run('echo DEFAULT_ERR >&2')
++        """)
++        client = TestClient()
++        client.save({"conanfile.py": conanfile})
++        client.run("source .")
++        self.assertIn("DEFAULT_ERR", client.out)
++
++    def test_stderr_quiet_and_ignore_errors(self):
++        conanfile = textwrap.dedent("""
++            from io import StringIO
++            from conan import ConanFile
++            class Pkg(ConanFile):
++                def source(self):
++                    err_buf = StringIO()
++                    ret = self.run('echo QUIET_ERR >&2 && exit 3', stderr=err_buf,
++                                   quiet=True, ignore_errors=True)
++                    self.output.info("RETCODE {}".format(ret))
++                    self.output.info("QUIET got [{}]".format(err_buf.getvalue().strip()))
++        """)
++        client = TestClient()
++        client.save({"conanfile.py": conanfile})
++        client.run("source .")
++        self.assertIn("conanfile.py: RETCODE 3", client.out)
++        self.assertIn("conanfile.py: QUIET got [QUIET_ERR]", client.out)

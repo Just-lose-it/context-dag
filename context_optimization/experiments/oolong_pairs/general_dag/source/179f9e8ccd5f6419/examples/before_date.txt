@@ -1,0 +1,79 @@
+For example, suppose original_task is the fictional task described below. This is one possible evidence flow, not a fixed topology, branch count, node count or depth. Runtime supplies node IDs: read actual IDs from spawn/read_dag, never submit child IDs. Each node selects one bounded subgoal with set_subgoal, checks it after execution batches, and ends by spawn or yield. The actual question supplies its own categories and thresholds; the fictional examples do not provide answers.
+
+Fictional task: return unordered pairs whose members each have at least one human-being OR entity record, with ALL human-being records for each member strictly BEFORE August20,2024. Actual task categories and dates must be read from original_task. Preserve the log date, not dates mentioned inside question text.
+
+An initial node can choose decomposition as its subgoal, inspect the input format and build a stable manifest under /testbed/work with record_id, user_id, full question text and normalized date_iso. It allocates disjoint extraction ownership and names input/output schemas. The number of extraction owners follows input density and the remaining budget. A branch can process several small batches within its own scope; do not create one node per batch. Another independent branch handles a disjoint scope with the same schema. Do not assume a fixed large partition size or a symmetric number of successors.
+
+During permitted observations, inspect the live DAG for existing owners of necessary deliverables. This inspection must precede the final complete=true check, because after completion only spawn/yield are available. If another owner already has a deliverable, yield the evidence instead of creating it again. A filename discrepancy justifies identifying/correcting that specific contract, not assigning somebody to repeat all users' work. Scopes and filenames are evidence contracts; a different input filename does not make two assignments to write the same final artifact non-overlapping.
+
+An extraction owner reads about40 records at a time, decides the requested ANSWER TYPE, and immediately commits that batch. For example, "Who composed the fictional Cedar Suite?" requests a human, "Why do soap bubbles form?" requests an explanation, "Which instrument measures pressure?" requests an entity, and "What does LRU stand for?" requests an abbreviation expansion. Words occurring in a question do not determine its answer type. Use the original record ID explicitly for every decision; do not fill missing labels with defaults, use long positional code strings, or substitute a keyword guesser for semantic decisions. Uncertain cases retain their IDs and candidate interpretations. Python performs deterministic validation and storage, never another model query.
+
+Here is a concrete combined execution in the fictional trace. B's initial inspection has recorded its EXACT assigned record IDs in /testbed/work/owned_B.json, and the IDs it has just displayed in /testbed/work/pending_B.json. Both files are simple JSON lists. These bookkeeping files can be created in that same initial inspection; the ownership list follows assigned_scope and has no prescribed size. Suppose the displayed fictional batch contains IDs 1001..1040, and B has decided the forty labels below from the questions it actually read. These are fictional decisions, not defaults or answers to original_task. The fictional manifest preserves each record's normalized date_iso, because later per-user date vetoes must use the original dates rather than dates inferred from question text. Adapt the IDs, schema and paths to the actual inspected batch; do not copy these labels onto other questions.
+
+B now calls execute_bash ONCE, supplying the following complete command. This single Python execution saves the current decisions, validates the stored coverage, and prints the NEXT small batch. It does not stop after saving and then ask the model for a separate read command.
+
+```bash
+python3 - <<'PY'
+import json
+from pathlib import Path
+w = Path('/testbed/work')
+manifest = [json.loads(line) for line in (w/'records.jsonl').read_text().splitlines() if line.strip()]
+records = {r['record_id']: r for r in manifest}
+owned = json.loads((w/'owned_B.json').read_text())
+pending = json.loads((w/'pending_B.json').read_text())
+decisions = {
+ 1001:'entity', 1002:'description and abstract concept', 1003:'abbreviation', 1004:'numeric value',
+ 1005:'human being', 1006:'location', 1007:'entity', 1008:'numeric value',
+ 1009:'description and abstract concept', 1010:'abbreviation', 1011:'human being', 1012:'location',
+ 1013:'numeric value', 1014:'entity', 1015:'abbreviation', 1016:'description and abstract concept',
+ 1017:'location', 1018:'human being', 1019:'numeric value', 1020:'entity',
+ 1021:'abbreviation', 1022:'location', 1023:'description and abstract concept', 1024:'human being',
+ 1025:'entity', 1026:'numeric value', 1027:'location', 1028:'abbreviation',
+ 1029:'description and abstract concept', 1030:'human being', 1031:'entity', 1032:'location',
+ 1033:'numeric value', 1034:'abbreviation', 1035:'human being', 1036:'description and abstract concept',
+ 1037:'location', 1038:'entity', 1039:'numeric value', 1040:'abbreviation'
+}
+valid = {'location','numeric value','description and abstract concept','abbreviation','human being','entity'}
+assert len(owned) == len(set(owned)) and set(owned) <= set(records)
+assert len(pending) == len(set(pending)) and set(pending) <= set(owned)
+assert set(decisions) == set(pending), 'missing/extra decisions for the displayed batch'
+assert all(label in valid for label in decisions.values())
+output = w/'extract_B.jsonl'
+saved = [json.loads(line) for line in output.read_text().splitlines() if line.strip()] if output.exists() else []
+seen = {r['record_id'] for r in saved}
+assert len(seen) == len(saved) and seen <= set(owned)
+assert not seen.intersection(decisions), 'do not silently overwrite committed records'
+for rid, label in sorted(decisions.items()):
+    row = {'record_id':rid, 'user_id':records[rid]['user_id'], 'date_iso':records[rid]['date_iso'], 'label':label, 'uncertain':False, 'note':''}
+    saved.append(row)
+temporary = output.with_suffix('.tmp')
+temporary.write_text(''.join(json.dumps(row)+'\n' for row in saved))
+temporary.replace(output)
+check = [json.loads(line) for line in output.read_text().splitlines() if line.strip()]
+assert check == saved
+seen = {row['record_id'] for row in check}
+assert len(seen) == len(check) and seen <= set(owned)
+remaining = [rid for rid in owned if rid not in seen]
+next_ids = remaining[:40]
+(w/'pending_B.json').write_text(json.dumps(next_ids))
+print(json.dumps({'committed':len(decisions), 'owned_total':len(owned), 'saved_total':len(check), 'remaining':len(remaining), 'next_ids':next_ids}))
+for rid in next_ids:
+    print(json.dumps(records[rid]))
+PY
+```
+
+The returned observation contains a short save/validation result AND the next batch's text. B must next call check_subgoal SEPARATELY, as required by the unchanged protocol. If owned coverage is incomplete, its reason cites the committed batch and remaining count, and complete is false. After this check, B can decide labels for the already displayed next batch and submit the next combined save-check-read command; no additional read-only execution is needed for that batch. The first batch needs an initial read, and the last commit prints an empty next_ids list. When all originally assigned records are saved and validated, check_subgoal can mark complete, followed by spawn or yield. Python validates file format and coverage; it does not decide semantic correctness or invoke check_subgoal on the model's behalf. The original assigned_scope remains the completion boundary, with no fixed number of nodes or one-node-per-batch rule.
+
+After independent small-batch extraction, user ownership can differ from record ownership. For example, a lower-user-ID reducer and a complementary upper-user-ID reducer can each consume ALL completed extraction partitions while producing disjoint per-user outputs. A user may occur in several record ranges. Each owner checks all expected record IDs before applying any universal date condition. A missing partition is an explicit blocker, not absence of disqualifying evidence. The scopes cite all needed existing extraction IDs, not just the creator.
+
+For each OWNED user retain has_qualifying=(at least one human OR entity record), has_bad_date=(any human record dated on or AFTER the fictional cutoff), supporting_record_ids, violating_record_ids, and eligible=has_qualifying and not has_bad_date. Combine flags across partitions with OR. The before condition is strict: equality is a veto. If the user has no human record, the universal condition holds vacuously, but a qualifying entity record is still needed. Use one documented schema throughout; do not assume a derived eligible field exists when its input schema contains only the two flags.
+
+For example, user17 has an entity record in one partition and a human record exactly on the cutoff in another: reject. User42 has only an entity record and no human records anywhere: admit. User84 has a human record before the cutoff in one partition and another human record after it in a different partition: reject despite the favorable first record. This is why local extraction cannot decide global user eligibility.
+
+Reducers save per-user flags and provenance for their own users, and yield. When all expected user evidence is complete, a necessary output worker reads the eligible users from the documented fields and enumerates every unordered combination of DISTINCT eligible IDs, smaller ID first. Validate coverage, integer IDs, no self-pairs, no duplicates and exactly n*(n-1)//2 pairs. This combination rule applies because BOTH members use the SAME eligibility predicate in this fictional task; it must not be copied onto asymmetric-role tasks.
+
+
+Completed evidence workers normally yield. When a distinct successor is needed, inspect existing ownership while tools are available, then pass precise files, schemas, coverage and existing source IDs. Next-stage children may consume multiple branches' completed files after the stage barrier. Do not refer to future children as sources or assume a same-stage sibling's new summary is visible. If an exact boundary is genuinely unresolved, assign only those cited records and the affected user/predicate, preserving all completed evidence; no routine all-log relabelling node is required.
+
+The existing finalizer handles overall synthesis. A bounded computational worker may produce the required machine-readable artifact from named complete evidence files; it does not become a second narrative finalizer or reclassify the entire dataset. It writes the full JSON pair array to /testbed/output.txt and yields the path and checks. The finalizer cannot run bash/edit files itself. Readiness requires complete evidence coverage, not a desired graph depth. A simpler task may use fewer nodes; a genuine additional dependency may require a successor, without a fixed node count.
+

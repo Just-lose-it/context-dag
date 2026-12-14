@@ -95,6 +95,8 @@ General DAG的37/50包含用户指定纳入的第7、10、14、22题成功重跑
 - [Common loop设置与50题记录](experiments/codeqa/common_loop/README.md)
 - [RLM设置与50题记录](experiments/codeqa/rlm/README.md)
 
+后续探索另收录40条选定轨迹，覆盖36道不同任务，按数据集和方法保存；同题结构/prompt重跑只收录最后一次实际执行且接口合格的版本。结果、配置、实际提示词、原始交互与源码快照见[实验总览](experiments/README.md)和[逐题入口](experiments/index.html)。这些任务专用设置不合并进上述CodeQA 50题分数，较早轮次仍留在本地归档。
+
 ## 项目结构
 
 ```text

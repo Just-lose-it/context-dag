@@ -1,10 +1,44 @@
-# 实验
+# 实验结果与轨迹
 
-这里保存研究问题、比较方法、提示词、预算、控制器和结果；数据准备与评分实现在 `../datasets/<dataset>/`，公共API客户端在 `../experiment_support/`。
+[统一结果入口](index.html) · [后续轨迹选择清单](trajectory_selection.json)
 
-| 实验 | 入口 | 状态 |
-| --- | --- | --- |
-| General DAG vs ordinary loop / CodeQA | [codeqa/](codeqa/README.md) | 30题60次正式运行，结果提交Git |
-| General DAG vs ordinary loop / SWE-Gym | [swe_gym/](swe_gym/README.md) | 数据与控制器已准备，不与CodeQA结果混合 |
+实验方法、提示词、预算与结果按数据集和方法保存；数据准备和独立评分实现在 `../datasets/<dataset>/`，公共API客户端在 `../experiment_support/`。
 
-新运行输出放各实验的 `runs/<name>/`，默认忽略。旧交接试验在本地归档，六题选定对照见[本地实验](../_local/summary_handoff/README.md)。
+既有 [CodeQA](codeqa/README.md) 三种方法各50题的结果及其历史说明保持原样。后续探索不合并进该50题分数。
+
+## 后续探索轨迹
+
+2026-12-14整理：40条轨迹，覆盖36道不同任务。每种方法对每道题仅保留最后一次实际执行且接口合格的版本；按版本先后选择，不按成绩择优。失败、预算耗尽、严格格式失败保留原始记录。
+
+| 数据集／方法 | 轨迹数 | 入口 |
+| --- | ---: | --- |
+| codeqa/general_dag/followup | 2 | [设置、结果与逐题轨迹](codeqa/general_dag/followup/README.md) |
+| musique/general_dag | 2 | [设置、结果与逐题轨迹](musique/general_dag/README.md) |
+| oolong/general_dag | 2 | [设置、结果与逐题轨迹](oolong/general_dag/README.md) |
+| bigcodebench/general_dag | 2 | [设置、结果与逐题轨迹](bigcodebench/general_dag/README.md) |
+| swe_gym/general_dag | 5 | [设置、结果与逐题轨迹](swe_gym/general_dag/README.md) |
+| longbench_v2/general_dag | 2 | [设置、结果与逐题轨迹](longbench_v2/general_dag/README.md) |
+| longproc/general_dag | 2 | [设置、结果与逐题轨迹](longproc/general_dag/README.md) |
+| dabstep/general_dag | 2 | [设置、结果与逐题轨迹](dabstep/general_dag/README.md) |
+| textcraft/general_dag | 2 | [设置、结果与逐题轨迹](textcraft/general_dag/README.md) |
+| scienceworld/general_dag | 2 | [设置、结果与逐题轨迹](scienceworld/general_dag/README.md) |
+| fanoutqa/general_dag | 2 | [设置、结果与逐题轨迹](fanoutqa/general_dag/README.md) |
+| appworld/general_dag | 2 | [设置、结果与逐题轨迹](appworld/general_dag/README.md) |
+| widesearch/general_dag | 2 | [设置、结果与逐题轨迹](widesearch/general_dag/README.md) |
+| oolong_pairs/general_dag | 5 | [设置、结果与逐题轨迹](oolong_pairs/general_dag/README.md) |
+| oolong_pairs/rlm | 2 | [设置、结果与逐题轨迹](oolong_pairs/rlm/README.md) |
+| spider2_dbt/general_dag | 2 | [设置、结果与逐题轨迹](spider2_dbt/general_dag/README.md) |
+| spider2_dbt/rlm | 2 | [设置、结果与逐题轨迹](spider2_dbt/rlm/README.md) |
+
+各方法目录沿用 `README.md`、`index.html`、`results.json`、`samples.json`、`selection.json`、`cases/`、`source/`、`artifact_hashes.json` 和 `verification.json`。混合来源的每题配置、实际提示词与来源在 `cases/<id>/` 保存；源码快照按内容归并，不以当前默认配置冒充历史设置。
+
+## 取舍与实现
+
+- 同题较早的结构/prompt试跑、断线诊断、CodeQA已收录轨迹的副本、未执行的100次预算配置、临时采集脚本和图表不加入结果目录；原件留在 `_local/`。
+- MATH-500、PlanBench和S-NIAH的单节点初筛整组留在本地；本次选择聚焦证据交接、跨分支状态与最终收尾。BrowseComp解密题目、预测和轨迹按基准防泄漏要求留在本地。
+- 旧六题冻结摘要交接实验仍在 `_local/summary_handoff/`，不与在线自动摘要实验混合。
+- 后期DAG运行时函数/类与当前实现一致，差异主要为示例、prompt措辞和预算。只保留实际运行快照；不将废弃试验prompt或任务适配强加到主实现。
+- 运行结束、原评分通过、完整解决问题分别记录。MONAI扩展反例、Conan位置参数兼容性和格式评分问题的已有复核单独保留；不改写原成绩。
+- Pairs中DAG有5题、RLM有原先2题；DBT各2题，但DAG末版130次、RLM100次且工具接口不同。不把它们视为严格的单因素消融，也不汇总跨数据集总准确率。
+
+新运行使用独立的 `runs/<name>/`（默认忽略）；选定结果经原始字节、配置、提示词和评分核对后再纳入上述方法目录。

@@ -1,0 +1,12 @@
+{
+  "tool": "execute_bash",
+  "arguments": {
+    "command": "cd /testbed && python - <<'EOF'\nimport torch\nfrom monai.losses.ssim_loss import SSIMLoss\n\n# (1) exact issue repro + backward\nx = torch.ones([1,1,10,10])/2\ny = torch.ones([1,1,10,10])/2\ny.requires_grad_(True)\ndata_range = x.max().unsqueeze(0)\nloss = SSIMLoss(spatial_dims=2)(x,y,data_range)\nprint(\"(1) loss.requires_grad =\", loss.requires_grad)\nloss.backward()\nprint(\"(1) y.grad not None:\", y.grad is not None, \"| finite:\", bool(torch.isfinite(y.grad).all()), \"| shape:\", tuple(y.grad.shape))\n\n# (4) multi-batch/multi-channel 3D\nx3 = torch.rand([3,3,10,10,10])\ny3 = torch.rand([3,3,10,10,10]); y3.requires_grad_(True)\ndr3 = x3.max().unsqueeze(0)\nl3 = SSIMLoss(spatial_dims=3)(x3,y3,dr3)\nprint(\"(4) 3D multi-batch loss.requires_grad =\", l3.requires_grad, \"| value:\", l3.item())\nl3.backward()\nprint(\"(4) y.grad not None:\", y3.grad is not None, \"| finite:\", bool(torch.isfinite(y3.grad).all()), \"| nonzero:\", bool((y3.grad!=0).any()))\n\n# (4b) 2D multi-batch value sanity vs per-sample\nx2 = torch.rand([3,1,10,10]); y2 = torch.rand([3,1,10,10]); y2.requires_grad_(True)\ndr2 = x2.max().unsqueeze(0)\nl2 = SSIMLoss(spatial_dims=2)(x2,y2,dr2)\nprint(\"(4b) 2D multi-batch requires_grad =\", l2.requires_grad, \"| value:\", l2.item())\n\n# (5) empty batch ValueError\ntry:\n    SSIMLoss(spatial_dims=2)(torch.zeros([0,1,10,10]), torch.zeros([0,1,10,10]), torch.tensor([1.0]))\n    print(\"(5) empty-batch: NO ERROR (FAIL)\")\nexcept ValueError as e:\n    print(\"(5) empty-batch ValueError raised:\", e)\nexcept Exception as e:\n    print(\"(5) empty-batch raised other:\", type(e).__name__, e)\nEOF"
+  },
+  "result": {
+    "stdout": "(1) loss.requires_grad = True\n(1) y.grad not None: True | finite: True | shape: (1, 1, 10, 10)\n",
+    "stderr": "Traceback (most recent call last):\n  File \"<stdin>\", line 18, in <module>\n  File \"/usr/local/lib/python3.10/site-packages/torch/nn/modules/module.py\", line 1194, in _call_impl\n    return forward_call(*input, **kwargs)\n  File \"/testbed/monai/losses/ssim_loss.py\", line 96, in forward\n    ssim_value = torch.cat((ssim_value.view(1), ssim_val.view(1)), dim=0)\nRuntimeError: shape '[1]' is invalid for input of size 3\n",
+    "exit_code": 1,
+    "output_clipped": false
+  }
+}
