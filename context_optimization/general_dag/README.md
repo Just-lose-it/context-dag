@@ -32,9 +32,17 @@ the original `request_arguments` and the assigned IDs in `arguments.nodes`.
 
 `read_dag()` returns graph metadata and every available archived summary.
 `read_dag(node_ids=[...])` selects archived nodes and returns their summaries and
-complete trajectories. `read_dag(verbose=True)` expands all available archives;
+own recorded interactions. `read_dag(verbose=True)` expands all available archives;
 combining both arguments expands only the selected nodes. Workers can retrieve
 only previous-stage archives, including nodes outside their `sources` list.
+
+When an expanded node previously retrieved another node through `read_dag`,
+that historical tool result keeps its summaries, metadata and observation ID,
+but replaces nested `trajectories` with `trajectory_refs` (node IDs). For example,
+expanding B after B read A returns B's interactions with a reference to A;
+`read_dag(node_ids=["A"])` still retrieves A's own recorded interactions.
+Raw archives are preserved. This applies to workers and the finalizer and does
+not prevent explicitly reading the same node again across calls.
 
 The finalizer starts with all archived summaries and can use `read_dag` or
 `spawn`. Focused follow-up nodes investigate unresolved evidence or corrections;
