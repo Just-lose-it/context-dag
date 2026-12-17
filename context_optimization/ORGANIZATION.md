@@ -100,3 +100,7 @@ SWE-Gym：datasets/swe_gym/environment.py提供Docker环境和官方测试评分
 此次核对未发现需要再合入主实现的DAG函数/类改动；旧示例、预算试验和任务专用适配只作为运行证据保存。取最后版本不取最好成绩，不汇总不同预算与任务的总准确率。BrowseComp解密内容留在本地；冻结摘要六题仍按原selection.json独立保留。
 
 本轮清单和校验位于 `_local/maintenance/responsibilities_20261206/`。移动后修改的当前源码与原始证据区别记录；历史归档和正式结果按哈希验证。恢复前先核对清单，再移回空目标，不能覆盖后来产生的文件。
+
+## General DAG mend 独立版本（2026-12-17）
+
+`general_dag_mend/` 保存证据条目索引、`mend` 修订和证据链查询版，独立于原 `general_dag/`。本次从本地当前默认版本整理，仅调整包导入；提示词和算法不变，尚未实现信息掩蔽。CodeQA 配置和选定结果按职责放在 `experiments/codeqa/general_dag_mend/`；原50题汇总不被替换。冻结运行保留实际源码快照和原始字节，维护源码的来源与导入调整见 `general_dag_mend/promotion.json`。
