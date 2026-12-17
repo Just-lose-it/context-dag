@@ -1,0 +1,12 @@
+{
+  "tool": "execute_bash",
+  "arguments": {
+    "command": "sed -n '10130,10200p' /testbed/input/context.txt"
+  },
+  "observation": {
+    "stdout": "               if (n < neigh_list.maxneighs)\n                 neighs_i(n) = j;\n             }\n           });\n       }\n       Kokkos::single(Kokkos::PerThread(team), [&] () {\n         const T_INT num_neighs_i = neigh_list.num_neighs(i);\n         if (num_neighs_i > neigh_list.maxneighs) {\n           resize() = 1;\n           new_maxneighs() = num_neighs_i; // may resize more times than necessary, but probably less expensive than using an atomic max\n         }\n       });\n     });\n   }\n\n  void create_neigh_list(System* system, Binning* binning, bool half_neigh_, bool) {\n    // Get some data handles\n    N_local = system->N_local;\n    x = system->x;\n    type = system->type;\n    id = system->id;\n    half_neigh = half_neigh_;\n\n    // Reset the neighbor count array\n    if( neigh_list.num_neighs.extent(0) < N_local + 1 )\n      neigh_list.num_neighs = Kokkos::View<T_INT*, MemorySpace>(\"Neighbors2D::num_neighs\", N_local + 1);\n\n    // Create the pair list\n    nhalo = binning->nhalo;\n    nbinx = binning->nbinx - 2*nhalo;\n    nbiny = binning->nbiny - 2*nhalo;\n    nbinz = binning->nbinz - 2*nhalo;\n\n    T_INT nbins = nbinx*nbiny*nbinz;\n\n    bin_offsets = binning->binoffsets;\n    bin_count = binning->bincount;\n    permute_vector = binning->permute_vector;\n\n    do {\n\n      // Resize NeighborList\n      if( neigh_list.neighs.extent(0) < N_local + 1 || neigh_list.neighs.extent(1) < neigh_list.maxneighs )\n        neigh_list.neighs = Kokkos::View<T_INT**, MemorySpace> (\"Neighbor2D::neighs\", N_local + 1, neigh_list.maxneighs);\n\n\n      // Fill the NeighborList\n      Kokkos::deep_copy(neigh_list.num_neighs,0);\n      Kokkos::deep_copy(resize,0);\n\n      if(half_neigh)\n        Kokkos::parallel_for(\"Neighbor2D::fill_neigh_list_half\",t_policy_fnlh(nbins,Kokkos::AUTO,8),*this);\n      else\n        Kokkos::parallel_for(\"Neighbor2D::fill_neigh_list_full\",t_policy_fnlf(nbins,Kokkos::AUTO,8),*this);\n\n\n      Kokkos::fence();\n\n      Kokkos::deep_copy(h_resize,resize);\n\n      if (h_resize()) {\n        Kokkos::deep_copy(h_new_maxneighs, new_maxneighs);\n        neigh_list.maxneighs = h_new_maxneighs() * 1.2;\n      }\n    }\n    while (h_resize());\n  }\n\n  t_neigh_list get_neigh_list() { return neigh_list; }\n  const char* name() {return \"Neighbor2D\";}\n};\n",
+    "stderr": "",
+    "exit_code": 0,
+    "output_clipped": false
+  }
+}

@@ -13,3 +13,7 @@
 统一输入：[datasets/codeqa/final50](../../datasets/codeqa/final50/README.md)。General DAG分数沿用完整最终JSON选项提取，并已用common loop／RLM同一提取器复核，50题预测与37/50分数完全一致；接口格式分单列。General DAG采用错误题重跑后仅保留成功的用户选择，因此表格是现有记录汇总，不代表同一预注册协议下的独立50题配对试验，不能据此认定稳定性或机制优劣。
 
 [General DAG错题与稳定性分析](general_dag/analysis.md)记录17题的新旧变化与版本区别；[原30题实验](general_dag/historical30/README.md)仍完整保留在general_dag目录中，19/30（63.3%）。没有改写common loop或RLM结果。
+
+## General DAG mend 当前架构复测
+
+[独立结果入口](general_dag_mend/README.md)保存当前证据状态维护版的18道不同题：原33/50基线中的17道错题，加04号对照题。17题修复5题、10题仍错、2题流程失败；04正确。此定向复测不合并进上表，也不是新的50题准确率。

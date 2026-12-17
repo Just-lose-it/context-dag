@@ -104,3 +104,5 @@ SWE-Gym：datasets/swe_gym/environment.py提供Docker环境和官方测试评分
 ## General DAG mend 独立版本（2026-12-17）
 
 `general_dag_mend/` 保存证据条目索引、`mend` 修订和证据链查询版，独立于原 `general_dag/`。本次从本地当前默认版本整理，仅调整包导入；提示词和算法不变，尚未实现信息掩蔽。CodeQA 配置和选定结果按职责放在 `experiments/codeqa/general_dag_mend/`；原50题汇总不被替换。冻结运行保留实际源码快照和原始字节，维护源码的来源与导入调整见 `general_dag_mend/promotion.json`。
+
+2026-12-17将该版本18道不同CodeQA题纳入 `experiments/codeqa/general_dag_mend/`，与历史50题及2026-12-14的40条后续轨迹分开。总选择清单现58条、54道不同任务；18题仅计每题一次，39号原失败记录作为恢复支持不额外计数。原始文件逐字节复制，源码归并为两个实际快照（仅恢复辅助路径不同）；本次没有调用模型。

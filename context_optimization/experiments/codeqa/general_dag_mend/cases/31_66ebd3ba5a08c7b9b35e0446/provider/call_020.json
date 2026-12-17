@@ -1,0 +1,388 @@
+{
+  "request": {
+    "model": "DeepSeek-V4.1-Flash",
+    "temperature": 0,
+    "thinking": {
+      "type": "disabled"
+    },
+    "max_tokens": 3072,
+    "messages": [
+      {
+        "role": "system",
+        "content": "### Investigation and the check at the end of each reply\n\nThe default workflow is: locate source ranges, delegate their reading, then synthesize the returned findings. Initial orientation identifies where to investigate; it does not establish the answer.\n\nEvidence must establish the relationship asserted by the claim; matching its terms or concepts is not sufficient.\n\nUse environment tools to search, read, or perform necessary operations. Search results locate relevant material; trace the relevant behavior through complete functions and their callers. If output is clipped, read the missing part in smaller ranges. Use `execute_bash` for commands and `str_replace_editor` to view or edit permitted files.\n\nAfter declaring a subgoal, return a JSON object with `content`, `actions`, and finally `check_subgoal`. `actions` is a nonempty array of objects containing `tool` and its exact `arguments`. Environment actions may be batched; `spawn`, `yield`, or `mend` must be the only action in its reply. The supplied response schema defines available tools and arguments. Initialization uses its supplied tool or declaration interface instead; call `set_subgoal` separately from environment tools.\n\n`check_subgoal` contains `complete` and a brief `reason`. Assess only observations already returned before this reply, not results of actions you are now requesting. Update the check in the next reply after results arrive; no separate check call is needed.\n```json\n{\"content\":\"The input conversion function has been located; its caller still needs checking.\",\"actions\":[{\"tool\":\"execute_bash\",\"arguments\":{\"command\":\"sed -n '120,180p' /testbed/input/context.txt\"}}],\"check_subgoal\":{\"complete\":false,\"reason\":\"The calling relationship is unverified; the requested reading has not returned yet.\"}}\n```\n`complete` indicates whether this subgoal's completion condition has been reached, not whether the overall task is finished or every conclusion is correct. When essential evidence is missing, continue investigating or hand off the unresolved issue. Once the condition is reached, delegate through `spawn` or end through `yield`. You may also hand off or end when blocked, preserving the reason and uncertain conclusions.\n\n### spawn: delegate subsequent work and permanently end this node\n\nDelegate independently investigable unknowns before resolving them yourself; knowing their answers is not a prerequisite for delegation. Assign uncovered independent scopes together and leave dependent work to a later stage. Children run in the next stage and do not return to this node. Supply only `assigned_scope` and `sources`; the runtime assigns IDs.\n\nThe following action objects belong inside the `actions` array.\n\nExample: the same workflow through `spawn` and `yield`:\n1. A uses `spawn` to assign B, C, and D, then ends.\n2. B's investigation is blocked: it uses `spawn` to create E with the exact missing relationship and what has already been checked; E investigates and uses `yield` to report evidence or remaining uncertainty.\n3. C uses `spawn` to request three separate judgments of the same question, without prescribing an answer. Each judgment node reads the relevant source and uses `yield` to report a candidate answer, evidence, and uncertainty.\n4. D uses `spawn` to assign a reviewer to check its finding against the source: \"Pay particular attention to the unverified condition on which this conclusion depends.\" The reviewer uses `yield` to report whether it holds and why.\n5. Once these branches finish, the finalizer compares their findings and votes, expands records with `read_dag` when needed, and either answers or uses `spawn` for a remaining dispute before resuming.\nChildren run after the current stage ends, so C's judgment nodes can use B and D's archived findings; they must retain B's unresolved issue. The runtime assigns the actual child IDs. Ordinary nodes never resume after `spawn`; the finalizer does. Use only the branches needed by the task.\n\nHand off unfinished or blocked work:\n```json\n{\"tool\":\"spawn\",\"arguments\":{\"nodes\":[{\"assigned_scope\":\"The target function's actual call site remains unidentified. Investigate callers, imports, and configuration entry points; report what is found and what cannot be confirmed.\",\"sources\":[\"B\"]}]}}\n```\nState what is done, where progress stopped, and what is needed. Not found does not mean nonexistent.\n\nInvestigate a specific conflict:\n```json\n{\"tool\":\"spawn\",\"arguments\":{\"nodes\":[{\"assigned_scope\":\"One node places the module in input encoding, another in feature fusion. Check its definition and call chain and report evidence supporting or contradicting both interpretations. Pay particular attention to the actual processing stage rather than the module's name.\",\"sources\":[\"B\",\"D\"]}]}}\n```\nObtain separate judgments of the full question for later synthesis:\n```json\n{\"tool\":\"spawn\",\"arguments\":{\"nodes\":[{\"assigned_scope\":\"Judge the original question using relevant source material, focusing on code definitions and calling relationships. Give a candidate answer, evidence, and uncertainties. Answer only when the evidence is sufficient and you are confident.\",\"sources\":[\"B\",\"D\",\"E\"]},{\"assigned_scope\":\"Judge the original question using relevant source material, focusing on documentation statements and the complete conditions of each option. Give a candidate answer, evidence, and uncertainties. Answer only when the evidence is sufficient and you are confident.\",\"sources\":[\"B\",\"D\",\"E\"]}]}}\n```\nJudging the full question is a later, explicitly assigned synthesis phase, not an initial reading subgoal. Pass earlier conclusions as hypotheses to test, not as established premises or an expected answer. After the initiating node ends and judgments are archived, a later ordinary node or the finalizer can compare candidate answers, votes, and evidence. Resolve explicit contradictions rather than relying solely on a majority. Different local facts from chunk reading are not separate votes on the same question.\n\nLet a later node choose its next phase:\n```json\n{\"tool\":\"spawn\",\"arguments\":{\"nodes\":[{\"assigned_scope\":\"\",\"sources\":[\"B\",\"D\",\"E\"]}]}}\n```\nA complete decomposition reply includes its progress check at the end:\n```json\n{\"content\":\"Two separate investigation scopes are ready for handoff.\",\"actions\":[{\"tool\":\"spawn\",\"arguments\":{\"nodes\":[{\"assigned_scope\":\"Verify the connection between configuration and input handling.\",\"sources\":[\"A\"]},{\"assigned_scope\":\"Verify the connection between inputs and model computation.\",\"sources\":[\"A\"]}]}}],\"check_subgoal\":{\"complete\":true,\"reason\":\"The decomposition plan is ready; the delegated investigations are not yet complete.\"}}\n```\n\n### yield: end this node directly\n\nUse this when no further children are needed. The node will not resume; the runtime generates its summary automatically.\n\nCompleted investigation:\n```json\n{\"content\":\"The relevant calling relationship and source locations have been recorded.\",\"actions\":[{\"tool\":\"yield\",\"arguments\":{}}],\"check_subgoal\":{\"complete\":true,\"reason\":\"The required definition and call-site evidence has been obtained.\"}}\n```\nUnable to continue with unresolved uncertainty:\n```json\n{\"content\":\"The supplied material omits the called module, so its behavior is not established.\",\"actions\":[{\"tool\":\"yield\",\"arguments\":{}}],\"check_subgoal\":{\"complete\":false,\"reason\":\"The source needed for verification is unavailable.\"}}\n```\nEnding a node does not declare the subgoal or overall task complete.\n\n### read_dag: inspect findings or complete records\n\nEarlier nodes are represented by their subgoals and summaries. Expand records to check evidence, understand investigations, or avoid repeating work. These action objects belong inside `actions`.\n\nGraph and all archived summaries:\n```json\n{\"tool\":\"read_dag\",\"arguments\":{}}\n```\nSelected summaries and complete interactions:\n```json\n{\"tool\":\"read_dag\",\"arguments\":{\"node_ids\":[\"B\",\"D\"]}}\n```\nA finding and its evidence chain:\n```json\n{\"tool\":\"read_dag\",\"arguments\":{\"item_ids\":[\"B:S2\"]}}\n```\nUse either `node_ids` or `item_ids` in one call. A chain includes necessary dependencies, original evidence with tool arguments, update records, replacements, and affected findings. Read the chain before judging a finding from its summary alone.\nComplete interactions include replies, tool calls, and results. Previously expanded records of other nodes are represented by `trajectory_refs`; use their `node_ids` to read them when needed. Assess these readings only after results return.\n\n### mend: repair a finding's recorded state\n\nUse `mend` when checked evidence changes an earlier finding or confirms it after a relevant challenge. `supported` means the inspected evidence supports the stated conditions; `uncertain` means support is incomplete or conflicting; `withdrawn` means the judgment is retracted. These states annotate findings without hiding their text or the original trajectory. A supported finding is still open to correction.\n\nCall `mend` alone after the evidence has returned. Cite original tool-result IDs available to you, not the ID of a `read_dag` or `mend` response. The runtime manages revisions; if an update reports a stale finding, read its chain again before retrying.\n\nRetain a finding after checking an apparent counterexample:\n```json\n{\"tool\":\"mend\",\"arguments\":{\"item_id\":\"B:S2\",\"state\":\"supported\",\"reason\":\"An early return appeared to bypass resource cleanup. The inspected function places that return inside a try block whose finally clause closes the resource, so the early-return path still supports the original finding.\",\"evidence_refs\":[\"D:2:subgoal_012_0\"]}}\n```\nHere B:S2 states that the resource is closed on the early-return path. The evidence reference must point to the inspected function containing both the return and its finally clause. Record what was challenged and why the inspected evidence leaves the finding supported; the original conclusion may remain unchanged.\n\nRecord an unresolved condition:\n```json\n{\"tool\":\"mend\",\"arguments\":{\"item_id\":\"B:S2\",\"state\":\"uncertain\",\"reason\":\"The definition was inspected, but the actual caller has not been verified.\",\"evidence_refs\":[\"D:2:subgoal_012_0\"]}}\n```\nWithdraw an interpretation and link an already archived replacement:\n```json\n{\"tool\":\"mend\",\"arguments\":{\"item_id\":\"B:S2\",\"state\":\"withdrawn\",\"reason\":\"The verified caller places the module in feature fusion.\",\"evidence_refs\":[\"D:2:subgoal_012_0\"],\"replacement_id\":\"D:S1\"}}\n```\nThe IDs in examples are illustrative; use those returned in this run. Omit `replacement_id` when no replacement is archived yet. If this node establishes the correction, record the withdrawal now and explain the new finding for its automatic summary, which can link it through `supersedes`. Do not invent the new finding's ID. A necessary dependent becomes uncertain when its premise loses support; check affected findings rather than automatically declaring them false.\n\n### Shared handoff rules\n\nFinding states describe evidential support, while summary status describes subgoal progress: `achieved` means reached, `incomplete` means unfinished, and `blocked` means obstructed. Consider concrete evidence, node inferences, and unresolved issues together. Historical observations describe the state at that time; check the current environment when needed.\n\nWhen your investigation changes a relevant earlier finding, record it with `mend` before handing off or ending. Identify unresolved finding IDs and the missing evidence in subsequent assignments. Ordinary nodes handle issues within their scope; the finalizer reviews unresolved issues affecting the answer.\n\nTrace where values come from and how expressions are resolved before judging them. If that connection is unchecked, report it as unresolved rather than infer it from a name or a failed search. Text or `check_subgoal` alone does not end a node; use `spawn` or `yield`. The final `check_subgoal` field is a progress record, not an additional tool call."
+      },
+      {
+        "role": "user",
+        "content": "You are a node in a DAG, responsible for only one phase or subtask of the overall task, so that you can maintain a focused context. You are strongly encouraged to use `spawn` to delegate subsequent work rather than completing the entire task yourself.\n\n`original_task` defines the overall objective and constraints. If provided, `assigned_scope` limits this node's scope. Your `current_subgoal` is the single phase or subtask you advance in this node, selected from the upstream assignment or chosen yourself.\n\nYour context is a str with 453895 total characters, and is broken up into chunks of char lengths: [453895].\n\nTrying to investigate the whole task in one node makes verification less precise and risks truncated context. Choose a narrow subtask; do not set your subgoal to answering or investigating the entire `original_task`.\n\nRead the assigned scope and existing findings, then call `set_subgoal` alone to declare one objective and its completion condition before investigating it. With no assigned scope or prior findings, first locate source boundaries and delegate the reading. Otherwise, investigate your assigned scope; synthesize the full answer only when explicitly assigned that phase. End at your phase boundary rather than continuing into the next phase.\n\nInitialization data is supplied separately: `node`, `original_task`, `assigned_scope`, `sources`, `history`, and `current_subgoal` (initially null). Summary findings have system-assigned `item_id` values; `evidence_refs` cite system-assigned original tool-result IDs. Copy returned IDs rather than inventing them.\n\nThe following examples show the exact arguments of `set_subgoal`. On a mandatory declaration turn, return these arguments directly. Initial orientation instead uses the supplied `content` and `actions` schema with exactly one action and no `check_subgoal`.\n\nChoose a focused investigation:\n```json\n{\"subgoal\":\"Verify the input formats supported by the data-loading function.\",\"reason\":\"The options make different claims about accepted inputs.\",\"completion_condition\":\"Read the relevant functions and call sites and identify supported formats and limitations.\"}\n```\nFor the initial node, first identify independently readable ranges, then delegate them before resolving their unknowns yourself; knowing the answers is not a prerequisite for delegation. Choose decomposition and work assignment as this node's task:\n```json\n{\"subgoal\":\"Divide the relevant code reading among nodes and assign each a verification scope and required findings.\",\"reason\":\"Input handling and model computation can be investigated separately.\",\"completion_condition\":\"Identify separate reading scopes and specify the evidence and uncertainties each node should report.\"}\n```\nA single `spawn` may create at most the remaining node budget: the DAG allows 12 nodes in total, including existing nodes. When only A exists, up to 11 children can be created. Choose the number by scope and leave room for later subdivision or verification.\n\nExample: choosing subgoals across a complete workflow (labels are illustrative):\n- A chooses decomposition: locate source ranges and assign B an investigation, C the organization of independent judgments, and D a related verification.\n- B cannot establish a needed relationship; E chooses to trace that unresolved relationship, rather than repeat B's whole investigation.\n- C chooses to obtain three separate judgments of the original question; each judgment node checks the relevant source and reports its answer, support, and uncertainty.\n- D establishes a local finding; its reviewer chooses to test that finding against the source, focusing on a potentially missing condition.\n- The finalizer combines the recovered evidence, review, and three judgments. Agreement does not settle a contradiction with source evidence.\nThese are task-selection examples, not a required graph or mandatory vote count."
+      },
+      {
+        "role": "user",
+        "content": "{\"node\": \"D\", \"original_task\": \"Answer the following CodeQA multiple-choice question using only the supplied original code context.\\nThe complete original context is stored at /testbed/input/context.txt; it is not an executable repository checkout.\\nThe question and choices are also stored at /testbed/input/question.json. Input files are read-only.\\nUse the available environment tools to inspect the text. Commands start in /testbed; you may create scratch files there. Network access is disabled.\\nReturn a final JSON object with answer (exactly one of A, B, C, D) and evidence (a concise explanation citing relevant code locations or identifiers).\\n\\nQuestion: The Instant3D paper introduced significant innovations in accelerating 3D object generation by reducing the computational complexity typically seen in traditional 3D modeling methods. In contrast, OpenLRM adopts a large-scale reconstruction approach that leverages hybrid datasets like Objaverse and MVImgNet. Considering these two frameworks, how might OpenLRM\\u2019s use of hybrid datasets and a large reconstruction model introduce new challenges that were less emphasized in the Instant3D approach, especially in terms of real-time object generation and scaling?\\nOptions:\\nA. In the repo, OpenLRM\\u2019s reliance on large datasets like Objaverse and MVImgNet introduces challenges in balancing reconstruction fidelity with computational efficiency, particularly when scaling to more complex scenes compared to the more efficient architecture of Instant3D, which is optimized for real-time applications and lower-latency tasks, but this leads to a tradeoff in latency and scalability.\\nB. From the python files, we can see that  while Instant3D focuses heavily on computational efficiency for rapid object generation in real-time, OpenLRM\\u2019s large-scale reconstruction model prioritizes generalization across various 3D environments. However, the hybrid datasets, Objaverse and MVImgNet,  introduce issues with model overfitting to certain object types, leading to difficulties in scaling and maintaining real-time generation accuracy, unlike Instant3D\\u2019s streamlined approach.\\nC. In the core openlrm package, we see that OpenLRM\\u2019s approach focuses on generating high-fidelity 3D reconstructions using hybrid datasets, which can be computationally demanding. However, unlike Instant3D\\u2019s optimization for speed and lower resource usage, OpenLRM faces challenges in optimizing its memory consumption and real-time performance when scaling to larger datasets or more detailed reconstructions.\\nD. We can note from the codebase that the architectural difference between OpenLRM and Instant3D lies in their treatment of real-time constraints and scalability. OpenLRM is designed to reconstruct larger scenes and complex objects, which Instant3D resolves by focusing more narrowly on specific object categories and reducing the training dataset size to improve real-time performance.\", \"assigned_scope\": \"Read the LRM paper text embedded in context.txt (lines ~7960-9500). Report what it says about: training on Objaverse and MVImgNet (hybrid/real+synthetic data), generalization ability, reconstruction fidelity, complex scenes being out of scope, rendering time (e.g. five seconds), and any limitations. Quote line numbers and exact text.\", \"task\": \"Read the LRM paper text embedded in context.txt (lines ~7960-9500). Report what it says about: training on Objaverse and MVImgNet (hybrid/real+synthetic data), generalization ability, reconstruction fidelity, complex scenes being out of scope, rendering time (e.g. five seconds), and any limitations. Quote line numbers and exact text.\", \"sources\": [\"A\"], \"history\": [{\"node_id\": \"A\", \"stage\": 0, \"subgoal\": {\"subgoal\": \"Locate and map the source ranges in /testbed/input/context.txt relevant to OpenLRM (hybrid datasets Objaverse/MVImgNet, large reconstruction model, memory/real-time/scaling) and to Instant3D (efficiency, real-time, latency), then delegate focused reading of each range.\", \"reason\": \"The question asks about OpenLRM's hybrid datasets and large reconstruction model versus Instant3D's efficiency, so I need to identify where these topics appear in the context before delegating their reading.\", \"completion_condition\": \"Identify the distinct source ranges covering OpenLRM datasets/model and Instant3D efficiency, and assign each range to a focused child node with the evidence it must report.\"}, \"summarized_observation\": {\"status\": \"achieved\", \"observations\": [{\"observation\": \"The context file is a 10,862-line dump containing the OpenLRM repository README/model card, code, and embedded LRM and Instant3D paper texts; the question and four choices are stored in question.json.\", \"kind\": \"observation\", \"state\": \"supported\", \"evidence_refs\": [\"A:0:subgoal_001\"], \"depends_on\": [], \"supersedes\": null, \"item_id\": \"A:S1\", \"revision\": 1, \"node_id\": \"A\"}, {\"observation\": \"OpenLRM README/model card lines 1-200 document hybrid datasets (openlrm-mix-* models trained on Objaverse + MVImgNet, lines 26, 60-62, 174-176), the large reconstruction model framing (lines 1, 30, 144-145, 162), and memory-efficient attention via xFormers in the DINOv2 encoder (line 45).\", \"kind\": \"observation\", \"state\": \"supported\", \"evidence_refs\": [\"A:2:subgoal_003_0\"], \"depends_on\": [], \"supersedes\": null, \"item_id\": \"A:S2\", \"revision\": 1, \"node_id\": \"A\"}, {\"observation\": \"OpenLRM code ranges include the MixerDataset import/usage in the training runner (lines 668-682), the model definition (line 1958), memory_efficient_attention usage (lines 3117, 3177), and the MixerDataset class plus ObjaverseDataset (lines 6552-6704, 6675-6678).\", \"kind\": \"observation\", \"state\": \"supported\", \"evidence_refs\": [\"A:2:subgoal_003_0\", \"A:3:subgoal_004_0\"], \"depends_on\": [], \"supersedes\": null, \"item_id\": \"A:S3\", \"revision\": 1, \"node_id\": \"A\"}, {\"observation\": \"The embedded LRM paper text (roughly lines 7960-9500) discusses training on Objaverse and MVImgNet (lines 7963, 8324, 8429, 9124, 9168), generalization and high-fidelity reconstruction (lines 7965, 8025, 8452-8455, 8485), complex scenes being beyond scope (line 8476), and a five-second rendering time (line 8485).\", \"kind\": \"observation\", \"state\": \"supported\", \"evidence_refs\": [\"A:3:subgoal_004_0\"], \"depends_on\": [], \"supersedes\": null, \"item_id\": \"A:S4\", \"revision\": 1, \"node_id\": \"A\"}, {\"observation\": \"The embedded Instant3D paper text (roughly lines 9498-10150) describes a feed-forward two-stage approach (lines 9539, 9654), exceptional speed due to feed-forward architecture (line 9579), and a speedup of more than 200x (line 10139).\", \"kind\": \"observation\", \"state\": \"supported\", \"evidence_refs\": [\"A:3:subgoal_004_0\"], \"depends_on\": [], \"supersedes\": null, \"item_id\": \"A:S5\", \"revision\": 1, \"node_id\": \"A\"}, {\"observation\": \"The mapped ranges were delegated to four focused child nodes: B (OpenLRM README/model card and runner sections, lines 1-200 and 270-900), C (OpenLRM model/dataset/mixer code, lines 1958-2000, 3117-3180, 6552-6710, 6949-6960), D (LRM paper text, lines ~7960-9500), and E (Instant3D paper text, lines ~9498-10150).\", \"kind\": \"interpretation\", \"state\": \"supported\", \"evidence_refs\": [\"A:2:subgoal_003_0\", \"A:3:subgoal_004_0\"], \"depends_on\": [], \"supersedes\": null, \"item_id\": \"A:S6\", \"revision\": 1, \"node_id\": \"A\"}], \"unresolved\": [\"Child nodes B, C, D, and E were spawned but their focused reading results have not yet returned; the specific evidence each must report (exact quotes on memory/real-time/scaling for OpenLRM and efficiency/latency for Instant3D) remains pending.\", \"No explicit statement in the OpenLRM repo about real-time generation or scaling challenges has been confirmed; whether the repo makes such claims is still to be verified by node B.\", \"The Instant3D paper's treatment of dataset size and any limitations/comparisons (assigned to node E) is not yet confirmed from the source.\"]}, \"trajectory_ref\": \"A\"}], \"current_subgoal\": null}"
+      },
+      {
+        "role": "assistant",
+        "content": "I will declare my focused subgoal for reading the LRM paper text, then inspect the assigned line range.",
+        "tool_calls": [
+          {
+            "id": "subgoal_018",
+            "type": "function",
+            "function": {
+              "name": "set_subgoal",
+              "arguments": "{\"subgoal\": \"Read the LRM paper text embedded in context.txt (lines ~7960-9500) and extract what it says about training on Objaverse and MVImgNet (hybrid/real+synthetic data), generalization ability, reconstruction fidelity, complex scenes being out of scope, rendering time (e.g. five seconds), and any limitations.\", \"reason\": \"My assigned scope is to report the LRM paper's statements on these specific topics with exact line numbers and quotes, which will feed the comparison against Instant3D.\", \"completion_condition\": \"Quote exact line numbers and text from the LRM paper range covering Objaverse/MVImgNet training, generalization, fidelity, complex-scene scope, rendering time, and limitations.\"}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "subgoal_018",
+        "content": "{\"observation_id\": \"D:0:subgoal_018\", \"result\": {\"current_subgoal\": {\"subgoal\": \"Read the LRM paper text embedded in context.txt (lines ~7960-9500) and extract what it says about training on Objaverse and MVImgNet (hybrid/real+synthetic data), generalization ability, reconstruction fidelity, complex scenes being out of scope, rendering time (e.g. five seconds), and any limitations.\", \"reason\": \"My assigned scope is to report the LRM paper's statements on these specific topics with exact line numbers and quotes, which will feed the comparison against Instant3D.\", \"completion_condition\": \"Quote exact line numbers and text from the LRM paper range covering Objaverse/MVImgNet training, generalization, fidelity, complex-scene scope, rendering time, and limitations.\"}}}"
+      },
+      {
+        "role": "assistant",
+        "content": "{\"content\": \"Subgoal declared. Now reading the assigned LRM paper range in context.txt.\", \"check_subgoal\": {\"complete\": false, \"reason\": \"The assigned LRM paper range has not yet been read; the requested reading is in progress.\"}}",
+        "tool_calls": [
+          {
+            "id": "subgoal_019_0",
+            "type": "function",
+            "function": {
+              "name": "execute_bash",
+              "arguments": "{\"command\": \"sed -n '7960,8500p' /testbed/input/context.txt\"}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "subgoal_019_0",
+        "content": "{\"observation_id\": \"D:1:subgoal_019_0\", \"result\": {\"stdout\": \"architecture with 500 million learnable parameters to directly predict a neural ra-\\ndiance field (NeRF) from the input image. We train our model in an end-to-end\\nmanner on massive multi-view data containing around 1 million objects, includ-\\ning both synthetic renderings from Objaverse and real captures from MVImgNet.\\nThis combination of a high-capacity model and large-scale training data empowers\\nour model to be highly generalizable and produce high-quality 3D reconstructions\\nfrom various testing inputs, including real-world in-the-wild captures and images\\ncreated by generative models. Video demos and interactable 3D meshes can be\\nfound on our LRM project webpage: https://yiconghong.me/LRM.\\n1\\nINTRODUCTION\\nImagine if we could instantly create a 3D shape from a single image of an arbitrary object. Broad\\napplications in industrial design, animation, gaming, and AR/VR have strongly motivated relevant\\nresearch in seeking a generic and efficient approach towards this long-standing goal. Due to the\\nunderlying ambiguity of 3D geometry in a single view, early learning-based methods usually per-\\nform well on specific categories, utilizing the category data prior to infer the overall shape (Yu et al.,\\n2021). Recently, advances in image generation, such as DALL-E (Ramesh et al., 2021) and Stable\\nDiffusion (Rombach et al., 2022), have inspired research that leverages the remarkable generaliza-\\ntion capability of 2D diffusion models to enable multi-view supervision (Liu et al., 2023b; Tang\\net al., 2023). However, many of these methods require delicate parameter tuning and regularization,\\nand their results are limited by the pre-trained 2D generative models. Meanwhile, there are many\\napproaches that rely on per-shape optimization (e.g. optimize a NeRF (Mildenhall et al., 2021;\\nChan et al., 2022; Chen et al., 2022a; M\\u00a8\\nuller et al., 2022; Sun et al., 2022)) to construct a consistent\\ngeometry; this process is often slow and impractical.\\nOn the other hand, the great success in natural language processing (Devlin et al., 2018; Brown\\net al., 2020; Chowdhery et al., 2022) and image processing (Caron et al., 2021; Radford et al.,\\n2021; Alayrac et al., 2022; Ramesh et al., 2022) can be largely credited to three critical factors:\\n(1) using highly scalable and effective neural networks, such as the Transformers (Vaswani et al.,\\n2017), for modeling the data distribution, (2) enormous datasets for learning generic priors, as well\\nas (3) self-supervised-like training objectives that encourage the model to discover the underlying\\ndata structure while maintaining high scalability. For instance, the GPT (generative pre-trained\\ntransformer) series (Radford et al., 2019; Brown et al., 2020; OpenAI, 2023) build large language\\nmodels with huge transformer networks, large-scale data, and the simple next-word prediction task.\\nIn light of this, we pose the same question for 3D: given sufficient 3D data and a large-scale training\\nframework, is it possible to learn a generic 3D prior for reconstructing an object from a single\\nimage?\\n\\u02daIntern at Adobe Research.\\n1\\n\\n\\nIn this paper, we propose a Large Reconstruction Model (LRM) for single-image to 3D. Our method\\nadopts a large transformer-based encoder-decoder architecture for learning 3D representations of ob-\\njects from a single image in a data-driven manner. Our method takes an image as input and regresses\\na NeRF in the form of a triplane representation (Chan et al., 2022). Specifically, LRM utilizes the\\npre-trained visual transformer DINO (Caron et al., 2021) as the image encoder to generate the image\\nfeatures, and learns an image-to-triplane transformer decoder to project the 2D image features onto\\nthe 3D triplane via cross-attention and model the relations among the spatially-structured triplane\\ntokens via self-attention. The output tokens from the decoder are reshaped and upsampled to the\\nfinal triplane feature maps. Afterwards, we can render the images at an arbitrary view by decoding\\nthe triplane feature of each point with an additional shared multi-layer perception (MLP) to get its\\ncolor and density and performing volume rendering.\\nThe overall design of LRM maintains high scalability and efficiency. In addition to the use of a fully\\ntransformer-based pipeline, a triplane NeRF is a concise and scalable 3D representation since it is\\ncomputationally friendly compared to other representations such as volumes and point clouds. It\\nalso has a better locality with respect to the image input compared to tokenizing the NeRF\\u2019s model\\nweights as in Shap-E (Jun & Nichol, 2023). Moreover, our LRM is trained by simply minimizing the\\ndifference between the rendered images and ground truth images at novel views, without excessive\\n3D-aware regularization or delicate hyper-parameter tuning, allowing the model to be very efficient\\nin training and adaptable to a wide range of multi-view image datasets.\\nTo the best of our knowledge, LRM is the first large-scale 3D reconstruction model; it contains more\\nthan 500 million learnable parameters, and it is trained on approximately one million 3D shapes and\\nvideo data across diverse categories (Deitke et al., 2023; Yu et al., 2023); this is substantially larger\\nthan recent methods that apply relatively shallower networks and smaller datasets (Chang et al.,\\n2015; Reizenstein et al., 2021; Downs et al., 2022). Through experiments, we show that LRM can\\nreconstruct high-fidelity 3D shapes from a wide range of images captured in the real world, as well\\nas images created by generative models. LRM is also a highly practical solution for downstream\\napplications since it can produce a 3D shape in just five seconds1 without post-optimization.\\n2\\nRELATED WORK\\nSingle Image to 3D Reconstruction\\nExtensive efforts have been devoted to address this prob-\\nlem, including early learning-based methods that explore point clouds (Fan et al., 2017; Wu et al.,\\n2020), voxels (Choy et al., 2016; Tulsiani et al., 2017; Chen & Zhang, 2019), and meshes (Wang\\net al., 2018; Gkioxari et al., 2019), as well as various approaches that learn implicit representa-\\ntions such as SDFs (Park et al., 2019; Mittal et al., 2022), occupancy networks (Mescheder et al.,\\n2019), and NeRF (Jang & Agapito, 2021; M\\u00a8\\nuller et al., 2022). Leveraging 3D templates (Roth et al.,\\n2016; Goel et al., 2020; Kanazawa et al., 2018; Kulkarni et al., 2020), semantics (Li et al., 2020),\\nand poses (Bogo et al., 2016; Novotny et al., 2019) as shape priors have also been widely studied\\nin category-specific reconstruction. Category-agnostic methods show great generalization poten-\\ntial (Yan et al., 2016; Niemeyer et al., 2020), but they often unable to produce fine-grained details\\neven when exploiting spatially-aligned local image features (Xu et al., 2019; Yu et al., 2021).\\nVery recently, there is an emerging trend of using pre-trained image/language models (Radford et al.,\\n2021; Li et al., 2022; 2023b; Saharia et al., 2022; Rombach et al., 2022), to introduce semantics and\\nmulti-view guidance for image-to-3D reconstruction (Liu et al., 2023b; Tang et al., 2023; Deng et al.,\\n2023; Shen et al., 2023b; Anciukevi\\u02c7\\ncius et al., 2023; Melas-Kyriazi et al., 2023; Metzer et al., 2023;\\nXu et al., 2023; Qian et al., 2023; Li et al., 2023a). For instance, Zero-1-to-3 fine-tunes the Stable\\nDiffusion model to generate novel views by conditioning on the input image and camera poses (Liu\\net al., 2023b); its view consistency and reconstruction efficiency have been further improved by Liu\\net al. (2023a). Make-It-3D (Tang et al., 2023) uses BLIP to generate text descriptions for the input\\nimage (which is applied to guide the text-to-image diffusion) and trains the model with score distilla-\\ntion sampling loss (Poole et al., 2022) and CLIP image loss to create geometrically and semantically\\nplausible shapes.\\n1Five seconds per shape on a single NVIDIA A100 GPU, including around 1.14 seconds image-to-triplane\\nfeed-forward time, 1.14 seconds to query resolution of 384\\u02c6384\\u02c6384 points from the triplane-NeRF, and 1.91\\nseconds mesh extraction time using Marching Cubes (Lorensen & Cline, 1998).\\n2\\n\\n\\nIn contrast to all these methods, our LRM is a purely data-driven approach that learns to reconstruct\\narbitrary objects in the wild. It is trained with minimal and extensible 3D supervision (i.e., rendered\\nor captured 2D images of 3D objects) and does not rely on any guidance from pre-trained vision-\\nlanguage contrastive or generative models.\\nLearning 3D Representations from Images\\n3D reconstruction from a single image is an ill-posed\\nproblem that has been frequently addressed by models with generative properties. Many previous\\nworks apply an encoder-decoder framework to model the image-to-3D data distribution (Choy et al.,\\n2016; Yan et al., 2016; Dai et al., 2017; Xu et al., 2019; Wu et al., 2020; M\\u00a8\\nuller et al., 2022; Sajjadi\\net al., 2022; Goel et al., 2023), where a compact latent code is trained to carry the texture, geometry,\\nand pose details of the target. However, learning such an expressive representation usually requires\\na capable network and abundant 3D data which is very expensive to acquire. Hence most of these\\nmethods only focus on a few categories and produce very coarse results. GINA-3D (Shen et al.,\\n2023a) implements a model that applies a visual transformer encoder and cross-attention (instead\\nof a transformer decoder as in LRM) to translate images to triplane representations. However, the\\nmodel and training are much smaller in scale, and their work has a different focus on category-\\nspecific generation. Recent data-driven approach MCC (Wu et al., 2023) trains a generalizable\\ntransformer-based decoder with CO3D-v2 data (Reizenstein et al., 2021) to predict occupancy and\\ncolor from the input image and its unprojected point cloud. Although MCC can handle real and\\ngenerated images and scenes, the results are usually over-smooth and lose details.\\nMultimodal 3D\\nMotivated by the great advances in 2D multimodal learning (Tan & Bansal, 2019;\\nChen et al., 2020; 2022b; Yu et al., 2022; Singh et al., 2022; Wang et al., 2022; Alayrac et al., 2022;\\nGirdhar et al., 2023), LRM considers 3D as a new modality and directly grounds 2D feature maps\\nonto 3D triplane via cross-attention. There are early attempts in this direction that minimize the dif-\\nference between encoded image and 3D representations (Girdhar et al., 2016; Mandikal et al., 2018),\\nas well as recent research, ULIP (Xue et al., 2023) and CLIP2 (Zeng et al., 2023), which bridges\\n3D, language, and images via contrastive learning. LERF (Kerr et al., 2023) learns a language\\nfield inside NeRF by rendering CLIP embeddings along training rays. In contrast, our method fo-\\ncuses on generic single image-to-3D reconstruction. We would like to mention the concurrent work\\nCap3D (Luo et al., 2023) that produces descriptions for 3D shapes by applying BLIP (Li et al.,\\n2023b) to generate captions of different views, uses GPT-4 (OpenAI, 2023) to summarize them, and\\nthen employs these language-3D pairs for training text-to-3D generative models (Nichol et al., 2022;\\nPoole et al., 2022; Jun & Nichol, 2023). There are also recent works in connecting 3D and large\\nlanguage models, such as 3D-LLM (Hong et al., 2023) and LLM-Grounder (Yang et al., 2023).\\n3\\nMETHOD\\nIn this section, we detail the proposed LRM architecture (Fig. 1). LRM contains an image encoder\\nthat encodes the input image to patch-wise feature tokens (Sec. 3.1), followed by an image-to-\\ntriplane decoder that projects image features onto triplane tokens via cross-attention (Sec. 3.2). The\\noutput triplane tokens are upsampled and reshaped into the final triplane representation, which is\\nused to query 3D point features. Lastly, the 3D point features are passed to a multi-layer perception\\nto predict RGB and density for volumetric rendering (Sec. 3.3). The training objectives and data are\\ndescribed in Sec. 3.4 and Sec. 4.1.\\n3.1\\nIMAGE ENCODER\\nGiven an RGB image as input, LRM first applies a pre-trained visual transformer (ViT) (Dosovitskiy\\net al., 2020) to encode the image to patch-wise feature tokens thiun\\ni\\u201c1 P RdE, where i denotes the\\ni-th image patch, n is the total number of patches, and dE is the latent dimension of the encoder.\\nSpecifically, we use DINO (Caron et al., 2021), a model trained with self-distillation that learns inter-\\npretable attention over the structure and texture of the salient content in images. Compared to other\\nsemantic-oriented representations such as the visual features from ImageNet-pretrained ResNet (He\\net al., 2016) or CLIP (Radford et al., 2021), the detailed structural and texture information in DINO is\\nmore important in our case since LRM can use it to reconstruct the geometry and color in 3D space.\\n3\\n\\n\\nSelf\\nMLP\\n+\\n+\\nMLP\\n+\\nSelf\\n+\\nCross\\n+\\nLearnable \\npositional embeddings\\nDim: (3 x 32 x 32) x 1024\\nImage encoder\\n12 Layers, Dim: 768, ViT (DINO)\\nImage-to-Triplane Decoder\\n16 Layers, Dim: 1024  \\nReshape\\nTriplane | Dim: 3 x (64 x 64) x 80\\nSingle input image\\nDim: 512 x 512 x 3\\nImage features\\nDim: (32 x 32) x 768\\nPoint features\\nDim: 3 x 80\\nMLP\\nRGB, \\ud835\\udf0e\\nVolumetric Rendering\\nRendered \\nnovel image\\nCamera features, Dim: 20\\nNeural Radiance Field (NeRF)\\n10 layers, Dim 64\\nDeConv\\nTriplane  tokens\\nDim: (3 x 32 x 32) x 1024\\nRes: (3 x 32 x 32) \\u2192 (3 x 64 x 64)\\nDim: 1024 \\u2192 80\\nM\\nM\\nM\\nM\\n+\\nModulation with \\ncamera features\\nResidual connection\\nConv\\nFigure 1: The overall architecture of LRM, a fully-differentiable transformer-based encoder-decoder\\nframework for single-image to NeRF reconstruction.\\nLRM applies a pre-trained vision model\\n(DINO) to encode the input image (Sec. 3.1), where the image features are projected to a 3D tri-\\nplane representation by a large transformer decoder via cross-attention (Sec. 3.2), followed by a\\nmulti-layer perceptron to predict the point color and density for volumetric rendering (Sec. 3.3).\\nThe entire network is trained end-to-end on around a million of 3D data (Sec. 4.1) with simple im-\\nage reconstruction losses (Sec. 3.4).\\nAs a result, instead of only using the ViT pre-defined class token [CLS] that aggregates patch-wise\\nfeatures, we also utilize the entire feature sequence thiun\\ni\\u201c1 to better preserve this information2.\\n3.2\\nIMAGE-TO-TRIPLANE DECODER\\nWe implement a transformer decoder to project image and camera features onto learnable spatial-\\npositional embeddings and translate them to triplane representations. This decoder can be considered\\nas a prior network that is trained with large-scale data to provide necessary geometric and appearance\\ninformation to compensate for the ambiguities of single-image reconstruction.\\nCamera Features\\nWe construct the camera feature c P R20 of the input image by flattening out the\\n4-by-4 camera extrinsic matrix E (that represents the camera-to-world transformation) and concate-\\nnate it with the camera focal length foc and principal point pp as c \\u201c rE1\\u02c616, focx, focy, ppx, ppys.\\nMoreover, we normalize the camera extrinsic E by similarity transformations so that all the input\\ncameras are aligned on the same axis (with the lookup direction aligned with the z-axis). Note that,\\nLRM does not depend on a canonical pose of the object, and the ground truth c is only applied in\\ntraining. Conditioning on normalized camera parameters greatly reduces the optimization space of\\ntriplane features and facilitates model convergence (see details in Sec. 4.2). To embed the camera\\nfeature, we further implement a multi-layer perceptron (MLP) to map the camera feature to a high-\\ndimensional camera embedding \\u02dc\\nc. The intrinsics (focal and principal point) are normalized by the\\nimage\\u2019s height and width before sending to the MLP layer.\\nTriplane Representation\\nWe follow previous works (Chan et al., 2022; Gao et al., 2022) to apply\\ntriplane as a compact and expressive feature representation of the reconstruction subject. A triplane\\nT contains three axis-aligned feature planes TXY , TYZ and TXZ. In our implementation, each plane\\nis of dimension p64\\u02c664q\\u02c6dT where 64\\u02c664 is the spatial resolution, and dT is the number of feature\\nchannels. For any 3D point in the NeRF object bounding box r\\u00b41, 1s3, we can project it onto each\\n2For simplicity, we use thiun\\ni\\u201c1 in the following to denote the concatenated sequence of the encoded [CLS]\\ntoken and patch-wise features.\\n4\\n\\n\\nof the planes and query the corresponding point features pTxy, Tyz, Txzq via bilinear interpolation,\\nwhich is then decoded by an MLPnerf into the NeRF color and density (Sec. 3.3).\\nTo obtain the triplane representation T , we define learnable spatial-positional embeddings f init\\nof dimension p3\\u02c632\\u02c632q\\u02c6dD which guide the image-to-3D projection and are used to query the\\nimage features via cross-attention, where dD is the hidden dimension of the transformer decoder.\\nThe number of tokens in f init is smaller than the number of final triplane tokens (3\\u02c664\\u02c664); we\\nwill upsample the output of the transformer f out to the final T . In the forward pass, conditioning on\\nthe camera features \\u02dc\\nc and image features thiun\\ni\\u201c1, each layer of our image-to-triplane transformer\\ndecoder gradually updates the initial positional embedding f init to the final triplane features via\\nmodulation and cross-attention, respectively. The reason for applying two different conditional\\noperations is that the camera controls the orientation and distortion of the whole shape, whereas\\nthe image features carry the fine-grained geometric and color information that need to be embedded\\nonto the triplane. Details of the two operations are explained below.\\nModulation with Camera Features\\nOur camera modulation is inspired by DiT (Peebles & Xie,\\n2022) which implements an adaptive layer norm (adaLN) to modulate image latents with denoising\\ntimesteps and class labels. Suppose tfju is a sequence of vectors in transformer, we define our\\nmodulation function ModLNcpfjq with camera feature c as\\n\\u03b3, \\u03b2 \\u201c MLPmodp\\u02dc\\ncq\\n(1)\\nModLNcpfjq \\u201c LNpfjq \\u00a8 p1 ` \\u03b3q ` \\u03b2\\n(2)\\nwhere \\u03b3 and \\u03b2 are the scale and shift (Huang & Belongie, 2017) output by MLPmod and LN is the\\nLayer Normalization (Ba et al., 2016). Such modulation is applied to each attention sub-layer which\\nwill be specified next.\\nTransformer Layers\\nEach transformer layer contains a cross-attention sub-layer, a self-attention\\nsub-layer, and a multi-layer perceptron sub-layer (MLP), where the input tokens to each sub-layer\\nare modulated by the camera features. Suppose feature sequence f in is the input of an transformer\\nlayer, we can consider f in as the triplane hidden features since they are corresponding to the final\\ntriplane features T . As shown in the decoder part of Fig. 1, the cross-attention module firstly attends\\nfrom the triplane hidden features f in to the image features thiun\\ni\\u201c1, which can help linking image\\ninformation to the triplane. Note that we here do not explicitly define any spatial alignment between\\nthe 2D images and 3D triplane hidden features, but consider 3D as an independent modality and ask\\nthe model to learn the 2D-to-3D correspondence by itself. The updated triplane hidden features will\\nbe passed to a self-attention sub-layer that further models the intra-modal relationships across the\\nspatially-structured triplane entries. Then, a multi-layer perceptron sub-layer (MLPtfm) follows as\\nin the original Transformer (Vaswani et al., 2017) design. Lastly, the output triplane features f out\\nwill become the input to the next transformer layer.\\nSuch a design is similar to the Perceiver network (Jaegle et al., 2021) while our model maintains a\\nhigh-dimensional representation across the attention layers instead of projecting the input to a latent\\nbottleneck. Overall, we can express this process for each j-th triplane entry in each layer as\\nf cross\\nj\\n\\u201c CrossAttnpModLNcpf in\\nj q; thiun\\ni\\u201c1q ` f in\\nj\\n(3)\\nf self\\nj\\n\\u201c SelfAttnpModLNcpf cross\\nj\\nq; tModLNcpf cross\\nj\\nqujq ` f cross\\nj\\n(4)\\nf out\\nj\\n\\u201c MLPtfmpModLNcpf self\\nj\\nqq ` f self\\nj\\n(5)\\nThe ModLN operators in sub-layers (i.e., CrossAttn, SelfAttn, MLPtfm) use different set of learn-\\nable parameters in the layer normalization and the modulation MLPmod. We do not add additional\\nsuperscript to differentiate them for clarity.\\nThe transformer layers are processed sequentially. After all the transformer layers, we obtain the\\noutput triplane features f out from the last layer as the output of the decoder. This final output is\\nupsampled by a learnable de-convolution layer and reshaped to the final triplane representation T .\\n3.3\\nTRIPLANE-NERF\\nWe employ the triplane-NeRF formulation (Chan et al., 2022) and implement an MLPnerf to pre-\\ndict RGB and density \\u03c3 from the point features queried from the triplane representation T . The\\n5\\n\\n\\nMLPnerf contains multiple linear layers with ReLU (Nair & Hinton, 2010) activation. The output\\ndimension of the MLPnerf is 4 where the first three dimensions are RGB colors and the last di-\\nmension corresponds to the density of the field. We refer to the Appendix for the details of NeRF\\nvolumetric rendering.\\n3.4\\nTRAINING OBJECTIVES\\nLRM produces the 3D shape from a single input image and leverages additional side views to guide\\nthe reconstruction during training. For each shape in the training data, we consider pV \\u00b41q randomly\\nchosen side views for supervision; we apply simple image reconstruction objectives between the V\\nrendered views \\u02c6\\nx and the ground-truth views xGT (include the input view and side views). More\\nprecisely, for every input image x, we minimize:\\nLreconpxq \\u201c 1\\nV\\nV\\n\\u00ff\\nv\\u201c1\\n`\\nLMSEp\\u02c6\\nxv, xGT\\nv\\nq ` \\u03bbLLPIPSp\\u02c6\\nxv, xGT\\nv\\nq\\n\\u02d8\\n(6)\\nwhere LMSE is the normalized pixel-wise L2 loss, LLPIPS is the perceptual image patch similar-\\nity (Zhang et al., 2018) and \\u03bb is a customized weight coefficient.\\n4\\nEXPERIMENTS\\n4.1\\nDATA\\nLRM relies on abundant 3D data from Objaverse (Deitke et al., 2023) and MVImgNet (Yu et al.,\\n2023), consisting of synthetic 3D assets and videos of objects in the real world, respectively, to learn\\na generalizable cross-shape 3D prior. For each 3D asset in Objaverse, we normalize the shape to\\nthe box r\\u00b41, 1s3 in world space and render 32 random views with the same camera pointing toward\\nthe shape at arbitrary poses. The rendered images are of resolution 1024\\u02c61024, and the camera\\nposes are sampled from a ball of radius r1.5, 3.0s and with height in range r\\u00b40.75, 1.60s3. For each\\nvideo, we utilize the extracted frames from the dataset. Since the target shape in those frames can\\nbe at random positions, we crop and resize all of them using the predicted object mask4 so that the\\nobject is at the center of the resulting frames; we adjust the camera parameters accordingly. Note\\nthat our method does not model background, hence we render images from Objaverse with a pure\\nwhite background, and use an off-the-shelf package4 to remove the background of video frames. In\\ntotal, we pre-processed 730,648 3D assets and 220,219 videos for training.\\nTo evaluate the performance of LRM on arbitrary images, we collected novel images from Ob-\\njaverse (Deitke et al., 2023), MvImgNet (Yu et al., 2023), ImageNet (Deng et al., 2009), Google\\nScanned Objects (Downs et al., 2022), Amazon Berkeley Objects (Collins et al., 2022), captured\\nnew images in the real world, and generated images with Adobe Firefly5 for reconstruction. We\\nvisualize their results in Sec. 4.3.1 and Appendix. To numerically study the design choices of our\\napproach, we randomly acquired 50 unseen 3D shapes from the Objaverse and 50 unseen videos\\nfrom the MvImgNet dataset, respectively. For each shape, we pre-process 15 reference views and\\npass five of them to our model one by one to reconstruct the same object, and evaluate the rendered\\nimages using all 15 reference views (see analyses in Appendix).\\n4.2\\nIMPLEMENTATION DETAILS\\nCamera Normalization\\nWe normalize the camera poses corresponding to the input images to\\nfacilitate the image-to-triplane modeling. Specifically, for the images rendered from synthetic 3D\\nassets in Objaverse, regardless of the corresponding positions of the cameras, we normalize the input\\ncamera poses to position r0, \\u00b42, 0s with the camera vertical axis alig\", \"stderr\": \"\", \"exit_code\": 0, \"output_clipped\": true}}"
+      }
+    ],
+    "response_format": {
+      "type": "json_schema",
+      "json_schema": {
+        "name": "node_step",
+        "strict": true,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "content": {
+              "type": "string"
+            },
+            "actions": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "type": "string",
+                        "enum": [
+                          "read_dag"
+                        ]
+                      },
+                      "arguments": {
+                        "type": "object",
+                        "properties": {
+                          "node_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "item_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool",
+                      "arguments"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "type": "string",
+                        "enum": [
+                          "mend"
+                        ]
+                      },
+                      "arguments": {
+                        "type": "object",
+                        "properties": {
+                          "item_id": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "supported",
+                              "uncertain",
+                              "withdrawn"
+                            ]
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "evidence_refs": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "replacement_id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "item_id",
+                          "state",
+                          "reason",
+                          "evidence_refs"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool",
+                      "arguments"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "type": "string",
+                        "enum": [
+                          "spawn"
+                        ]
+                      },
+                      "arguments": {
+                        "type": "object",
+                        "properties": {
+                          "nodes": {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "assigned_scope": {
+                                  "type": "string"
+                                },
+                                "sources": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "assigned_scope",
+                                "sources"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "nodes"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool",
+                      "arguments"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "type": "string",
+                        "enum": [
+                          "yield"
+                        ]
+                      },
+                      "arguments": {
+                        "type": "object",
+                        "properties": {},
+                        "required": [],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool",
+                      "arguments"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "type": "string",
+                        "enum": [
+                          "execute_bash"
+                        ]
+                      },
+                      "arguments": {
+                        "properties": {
+                          "command": {
+                            "description": "The bash command to execute. Can be empty to view additional logs when previous exit code is `-1`. Can be `ctrl+c` to interrupt the currently running process.",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "command"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "tool",
+                      "arguments"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "type": "string",
+                        "enum": [
+                          "str_replace_editor"
+                        ]
+                      },
+                      "arguments": {
+                        "properties": {
+                          "command": {
+                            "description": "The commands to run. Allowed options are: `view`, `create`, `str_replace`, `insert`, `undo_edit`.",
+                            "enum": [
+                              "view",
+                              "create",
+                              "str_replace",
+                              "insert",
+                              "undo_edit"
+                            ],
+                            "type": "string"
+                          },
+                          "file_text": {
+                            "description": "Required parameter of `create` command, with the content of the file to be created.",
+                            "type": "string"
+                          },
+                          "insert_line": {
+                            "description": "Required parameter of `insert` command. The `new_str` will be inserted AFTER the line `insert_line` of `path`.",
+                            "type": "integer"
+                          },
+                          "new_str": {
+                            "description": "Optional parameter of `str_replace` command containing the new string (if not given, no string will be added). Required parameter of `insert` command containing the string to insert.",
+                            "type": "string"
+                          },
+                          "old_str": {
+                            "description": "Required parameter of `str_replace` command containing the string in `path` to replace.",
+                            "type": "string"
+                          },
+                          "path": {
+                            "description": "Absolute path to file or directory, e.g. `/repo/file.py` or `/repo`.",
+                            "type": "string"
+                          },
+                          "view_range": {
+                            "description": "Optional parameter of `view` command when `path` points to a file. If none is given, the full file is shown. If provided, the file will be shown in the indicated line number range, e.g. [11, 12] will show lines 11 and 12. Indexing at 1 to start. Setting `[start_line, -1]` shows all lines from `start_line` to the end of the file.",
+                            "items": {
+                              "type": "integer"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "command",
+                          "path"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "tool",
+                      "arguments"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "check_subgoal": {
+              "type": "object",
+              "properties": {
+                "complete": {
+                  "type": "boolean"
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "complete",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "content",
+            "actions",
+            "check_subgoal"
+          ],
+          "additionalProperties": false
+        }
+      }
+    }
+  },
+  "response": {
+    "id": "0217975159670678c80d243bafb90575ac6ccce9142197d855566",
+    "created": 1797515969,
+    "model": "DeepSeek-V4.1-Flash",
+    "object": "chat.completion",
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "index": 0,
+        "message": {
+          "content": "{\"content\": \"Read the first portion of the LRM paper (lines 7960-8500). Key statements found: training on Objaverse + MVImgNet (synthetic + real), high generalizability, high-fidelity reconstructions, five-second generation. Now reading the remainder of the assigned range (8500-9500) for complex-scene scope and limitations.\", \"actions\": [{\"tool\": \"execute_bash\", \"arguments\": {\"command\": \"sed -n '8500,9000p' /testbed/input/context.txt\"}}], \"check_subgoal\": {\"complete\": false, \"reason\": \"The remainder of the assigned LRM paper range (8500-9500) has not yet been read.\"}}",
+          "role": "assistant",
+          "provider_specific_fields": {
+            "refusal": null
+          }
+        },
+        "provider_specific_fields": {}
+      }
+    ],
+    "usage": {
+      "completion_tokens": 156,
+      "prompt_tokens": 13507,
+      "total_tokens": 13663,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens_details": {
+        "cached_tokens": 6784
+      }
+    },
+    "service_tier": "default"
+  },
+  "elapsed_seconds": 2.610000000000582
+}
