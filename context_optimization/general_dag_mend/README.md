@@ -1,31 +1,42 @@
-# General DAG with mend
+# General DAG：提问交接与证据修订
 
-独立保存当前证据状态维护版；原 `../general_dag/` 和本地探索记录继续保留。本目录未加入讨论中的信息掩蔽或专家投票架构。
+本目录已完整替换为2026-12-19最后验证的版本。算法与提示词保持最终50题实验的原始字节；迁移只调整维护入口、导入和路径，详见[promotion.json](promotion.json)。原子目标版不再作为本目录入口，历史实验保留各自冻结源码。
 
-## 运行机制
+## 流程
 
-节点选择子目标，调查后通过 `spawn` 委派或 `yield` 结束；系统生成结构化摘要。finalizer 可查询记录、修订证据状态、补查并继续裁决。
+根节点读取原题与源码，将调查拆成多个具体问题。`spawn`结束当前节点，下一阶段的节点并行执行；子节点直接回答收到的问题，随后可提出后续问题或`yield`结束。收到的问题就是任务，不再声明子目标或每轮检查子目标。所有节点结束后，finalizer读取原题及节点记忆，按实际节点建议裁决；需要补查时可`spawn`新节点。
 
-摘要条目包含 `observation`、`kind`、`state`、`evidence_refs`、`depends_on`、`supersedes`。`item_id` 和 `revision` 由程序维护，状态为 `supported / uncertain / withdrawn`。
+普通节点可调用`repl`、`read_dag`、`spawn`、`yield`和`mend`。finalizer仅可调用`read_dag`、`spawn`，不能修改证据状态或直接读取环境。`spawn`与`yield`不能一起执行；混合控制动作先拒绝、由原节点纠正。
 
-- `read_dag()` 读取图和当前摘要；`node_ids` 展开节点轨迹；`item_ids` 展开条目、必要依赖、原始证据及更新记录。两种选择参数互斥，没有 `verbose`。
-- `mend` 以 `item_id`、`state`、`reason`、`evidence_refs` 修订条目，可选 `replacement_id` 指向已有替代条目。必要依赖失去支持时，程序将受影响条目递归改为 `uncertain`，不自动恢复支持。
-- 修订保留原 observation 和原始轨迹；新的理由和证据进入更新记录。状态代表已登记判断，不构成程序对语义正确性的证明。没有语义合并、RAG 或 masking。
+## 节点记忆
 
-## 文件职责
+保留`node_id`、`stage`、`question`、`answer`、`question_answered`、`summarized_observation`、`trajectory_ref`。其中`summarized_observation`只有`observations`，每项为：
 
-`runtime.py` 负责调度与工具集成；`findings.py` 负责索引、引用和状态；`prompts_en.md` 保留当前五段提示词，由 `prompts.py` 加载。`request_contract.py` 处理模型接口，`recovery.py` 提供精确请求前缀恢复。`legacy_runtime.py` 原样保留作为 `function_tool` 的依赖；其旧运行器和旧提示词不是本版入口。
-
-CodeQA 配置、运行入口和选定轨迹位于 `../experiments/codeqa/general_dag_mend/`，数据准备与评分仍位于 `../datasets/codeqa/`。模型凭证从环境变量读取。
-
-## 来源与验证
-
-来源为 `_local/general_dag_mend/` 的当前默认版本 `finalizer_review_user_edit + no_secondary_inference`，最初基于用户指定的 `w_20261217T081949450265Z` 实际运行快照。此次整理仅展开包目录并调整 runtime、测试的相对导入，算法和提示词未改变；逐文件哈希见 `promotion.json`。历史运行使用其各自冻结快照，不以本目录替代原始证据。
-
-从仓库根目录运行：
-
-```powershell
-python -m pytest -q context_optimization/general_dag_mend/test_mend.py --import-mode=importlib
+```json
+{
+  "observation": "发现或解释",
+  "state": "supported / uncertain / withdrawn",
+  "evidence_refs": ["原始工具结果编号"],
+  "item_id": "程序分配的发现编号"
+}
 ```
 
-测试验证证据引用、自动编号、状态传播、替代关系、提示词示例、工具协议、补查和恢复，不调用模型。
+`state`记录该条发现的证据支持状态。`mend(item_id, state, reason, evidence_refs)`保留原观察并登记修订理由与证据；没有依赖传播、替代链和版本字段。证据编号必须来自节点实际可见的原始工具结果，不能以控制动作回执充当源码证据。
+
+摘要校验失败最多重试一次，仍失败则显式记录空观察兜底，保留节点答案与完整轨迹。`read_dag(node_ids)`展开指定节点；`read_dag(item_ids)`展开观察及其原始证据，两种参数互斥。
+
+## 读取工具
+
+采用固定RLM提交`18a936836103b62ed35770ed7001c22f114aea9a`的原始LocalREPL及输出格式化器，源码和许可在[rlm_repl_vendor](rlm_repl_vendor/manifest.json)。只迁移Python读取工具，不引入递归子模型。
+
+每个节点有独立进程与持久变量`context`、`context_0`，同节点后续循环可以继续读取。每次执行结果正文截断到20000字符，同次多个`print`共享额度。完整输出另存轨迹。同节点、相同参数、相同可见结果连续重复时，保留两次实际读取后停止继续检索；结果变化仍可继续。
+
+## 运行与验证
+
+核心调度在[runtime.py](runtime.py)，五段原始组织的提示词在[prompts_en.md](prompts_en.md)。CodeQA适配、容器工具、模型接口、运行配置和50题结果在[question_dag](../experiments/codeqa/question_dag/README.md)。
+
+```powershell
+python -m pytest -q context_optimization/general_dag_mend context_optimization/experiments/codeqa/question_dag/test_repl_migration.py --import-mode=importlib
+```
+
+当前50题DAG为39/50，既有RLM为37/50。08、10按用户要求复用刚完成结果；39接口故障获准重试一次，22预算耗尽保留为无有效答案。题目相同，架构与预算不同，不作为单因素消融。

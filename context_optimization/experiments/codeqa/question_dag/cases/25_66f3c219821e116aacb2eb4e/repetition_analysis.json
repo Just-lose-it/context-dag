@@ -1,0 +1,66 @@
+{
+  "definition": "Same node, same environment tool, identical arguments; only executed actions counted. Cross-node overlap is excluded.",
+  "environment_calls_by_node": {
+    "A": 9,
+    "E": 1,
+    "D": 8,
+    "B": 3,
+    "C": 5
+  },
+  "repeated_groups": [
+    {
+      "node": "A",
+      "tool": "repl",
+      "arguments": {
+        "code": "def show(a,b):\n    print(f'--- [{a}:{b}] ---')\n    print(context[a:b])\n\n# auto_test.py region around 257392 and 257577\nshow(256800, 258200)\nprint('=====')\n# YAML config region 269628-271418\nshow(269600, 271500)"
+      },
+      "executions": 2,
+      "duplicate_executions": 1,
+      "unique_result_hashes": 2,
+      "evidence_refs": [
+        "A:7:call_008_0",
+        "A:8:call_009_0"
+      ]
+    },
+    {
+      "node": "C",
+      "tool": "repl",
+      "arguments": {
+        "code": "import re\n# search for auto_test.py references and any port-related code in auto_test\nfor m in re.finditer(r'auto_test', context):\n    print('auto_test at', m.start())\nprint('---')\n# search for 'port' occurrences count\nprint('port count:', len(re.findall(r'port', context)))\n# search for 'find_free_ports' occurrences\nfor m in re.finditer(r'find_free_ports', context):\n    print('find_free_ports at', m.start())\n"
+      },
+      "executions": 2,
+      "duplicate_executions": 1,
+      "unique_result_hashes": 2,
+      "evidence_refs": [
+        "C:3:call_027_0",
+        "C:4:call_030_0"
+      ]
+    },
+    {
+      "node": "D",
+      "tool": "repl",
+      "arguments": {
+        "code": "import re\nfor m in re.finditer('start_port', context):\n    print(m.start())\n"
+      },
+      "executions": 2,
+      "duplicate_executions": 1,
+      "unique_result_hashes": 2,
+      "evidence_refs": [
+        "D:5:call_028_0",
+        "D:7:call_031_0"
+      ]
+    }
+  ],
+  "exact_duplicate_executions": 3,
+  "largest_same_call_count": 2,
+  "turn_limited_nodes": [],
+  "node_answers": {
+    "E": "The 'Prepare AVD on Mac(arm64)' section (around char 131377) instructs how to set up an Android Virtual Device on a macOS arm64 machine. Its steps are:\n\n1. \"Install Android Studio and ADB on your machine, and start a virtual machine to ensure that the adb command is properly installed.\"\n2. \"Download the avd.zip and ini files. Extract the avd.zip file and place it along with the ini file in `/Users/your user name/.android/avd`. Modify the ini file as follows:\" (with an ini snippet setting `path=/Users/your user name/.android/avd/Pixel_7_Pro_API_33.avd`, `target=android-33`). It adds: \"If necessary, modify parts of the paths in the config.ini and hardware-qemu.ini files under `Pixel_7_Pro_API_33.avd` to match your corresponding paths. The method for using the image has not been fully determined yet; a script will be written once it stabilizes.\" It provides a Google Drive download link and instructs running `python tools/modify_mobile_to_avd.py --avd_dir /Users/UserName/.android/avd --sdk_dir /Users/UserName/Library/Android/sdk --device_name Pixel_7_Pro_API_33`, then checking in Android Studio's Virtual Devices Manager.\n3. \"Configure the emulator\" with `echo 'export ANDROID_SDK_HOME=/path/to/your/android/sdk' >> ~/.zshrc && source ~/.zshrc` and `echo 'export PATH=$PATH:/path/to/your/android/sdk/emulator' >> ~/.zshrc && source ~/.zshrc`, noting \"If you are using bash instead of zsh, replace `~/.zshrc` with `~/.bash_profile`.\"\n4. \"Create a yaml file in the project directory\" with an `eval` block using `avd_base`, `avd_name: Pixel_7_Pro_API_33_v2`, `avd_log_dir`, and `android_sdk_path` (macOS paths).\n\nRegarding the assigned question: this document is explicitly titled 'Prepare AVD on mac(arm64)' and its instructions are macOS-specific (paths like `/Users/your user name/.android/avd`, `~/Library/Android/sdk`, `~/.zshrc`/`~/.bash_profile`). It does NOT address running on a Linux x86-64 environment, and it does NOT mention or address changing the occupied host port 6060. The only port reference in this region is the `docker_args: port: 6060` example in the earlier (non-Mac) yaml, described as \"The start port to be used for the Docker container\" — it does not discuss resolving a port conflict. Therefore this document does not support choice 0 as a solution to the occupied port 6060 problem.",
+    "B": "In evaluation/docker_utils.py, create_docker_container builds `docker run -itd --privileged -p {docker_local_port}:{docker_port} {docker_image_name}`, where docker_local_port is the host-side port and docker_port is the container-side port. find_free_ports(start_port=6060) scans upward from start_port and returns the first port where connect_ex(('localhost', port)) != 0, i.e. a free port; so yes, it already avoids an occupied host port (if 6060 is occupied it advances to 6061, 6062, ...). At the call site, Docker_Instance.initialize_worker sets self.docker_port_local = find_free_ports(start_port=6060 + self.idx), and initialize_single_task passes self.docker_port_local as docker_local_port while docker_port = config.docker_args.get(\"port\"). Thus the host-side port is auto-selected (not fixed), and the container-side port is fixed from config. The occupied host port 6060 is already handled automatically by find_free_ports.",
+    "D": "Yes, the test YAML configuration files contain a port setting under `eval.docker_args.port`, but it does NOT control the host port 6060 and editing it would NOT change the occupied host port.\n\nEvidence:\n1. The documented YAML config (context idx ~129050) contains:\n```yaml\neval:\n  avd_name: Pixel_7_Pro_API_33\n  avd_log_dir: ./logs/evaluation\n  docker: True\n  docker_args:\n    image_name: android_eval:latest\n    port: 6060\n```\nThe parameter description (idx ~131075) states: `docker_args` -> `port`: \"The start port to be used for the Docker container. Type: Integer. Example: 6060\".\n\n2. However, the code that consumes this value shows the YAML `port` is the CONTAINER-side port, not the host port. In `Docker_Instance.initialize_single_task` (idx ~270125):\n```python\ndocker_image_name = config.docker_args.get(\"image_name\")\ndocker_port = config.docker_args.get(\"port\")\ncontainer_id = create_docker_container(docker_image_name, docker_port, self.docker_port_local)\n```\nAnd `create_docker_container(docker_image_name, docker_port, docker_local_port)` (idx ~295248) builds:\n```python\ncommand = f\"docker run -itd --privileged  -p {docker_local_port}:{docker_port} {docker_image_name}\"\n```\nSo the mapping is `-p {docker_local_port}:{docker_port}` = `-p {host_port}:{container_port}`. The YAML `port` (6060) is the second field = the container port. The host port is `docker_local_port`.\n\n3. The host port comes from `Docker_Instance.initialize_worker` (idx ~269924):\n```python\ndocker_port_local = find_free_ports(start_port=6060 + self.idx)\nself.docker_port_local = docker_port_local\n```\n`find_free_ports` (idx ~257392) scans upward from `start_port` and returns the first port where `connect_ex(('localhost', port)) != 0` (i.e., a free port). So the host port is auto-selected starting at 6060+idx and skips occupied ports.\n\nConclusion: Editing the YAML `docker_args.port` changes only the container-internal port (the right side of the `-p` mapping), not the host port. The occupied host port 6060 is governed by the hardcoded `start_port=6060 + self.idx` in `Docker_Instance.initialize_worker` (docker_utils.py), not by the YAML. Therefore editing the YAML would NOT resolve the occupied host port 6060.\n\nLimitations/uncertainty: The auto_test.py `start_port=6060` region (line 121) was not directly read in this node; the `start_port` occurrences found (idx 257392, 257577, 269913) all belong to `find_free_ports` and `Docker_Instance.initialize_worker` in docker_utils.py, not auto_test.py. The exact auto_test.py line 121 content remains unverified here, though the docker_utils.py path is fully established.",
+    "C": "In the supplied context there is NO `start_port=6060` at line 121 of `evaluation/auto_test.py`; that file's port logic is not present in the material. The only `start_port` occurrences are in `evaluation/docker_utils.py`:\n\n1. The definition of the helper (around the `find_free_ports` function):\n```python\ndef find_free_ports(start_port=6060):\n    def is_port_free(port):\n        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:\n            return s.connect_ex(('localhost', port)) != 0\n\n    port = start_port\n    while True:\n        if is_port_free(port):\n            return port\n        port += 1\n```\nHere `start_port=6060` is only the default lower bound of the scan; the function increments upward and returns the first free port, so it is not a fixed port that would collide.\n\n2. The call site inside `Docker_Instance.initialize_worker`:\n```python\nclass Docker_Instance(Instance):\n    def __init__(self, config, idx = 0):\n        self.idx = idx\n        self.config = config\n        self.container_id = None\n        self.docker_port_local = None\n        self.initialize_worker(config)\n\n    def initialize_worker(self, config):\n        self.config = config\n        print_with_color(f\"Starting Android Emulator in docker with AVD name: {config.avd_name}\", \"blue\")\n        docker_port_local = find_free_ports(start_port=6060 + self.idx)\n        self.docker_port_local = docker_port_local\n        print(f\"Local port: {docker_port_local}\")\n```\nThis is the host-side local port, auto-selected starting at 6060 + instance index; it is passed to `create_docker_container` as the left side of `-p {docker_local_port}:{docker_port}`. Because it scans for a free port, this code already avoids an occupied host port 6060.\n\nOther `6060` occurrences in the context are unrelated to auto_test.py: a Flask `app.run(host='0.0.0.0', port=6060)` in an emulator controller, and the documented YAML `docker_args: port: 6060` (the container-side port) in the Linux setup guide.\n\nConclusion for the assigned question: the `start_port=6060` region is the default/scan-start argument of `find_free_ports` in `evaluation/docker_utils.py`, not a fixed host port, and it is NOT the code that must be changed to fix an occupied host port 6060. The host port is already dynamically chosen by `find_free_ports`. Limitation: the actual `evaluation/auto_test.py` file (and any line 121 there) is absent from the supplied context, so I cannot confirm or deny the existence of a `start_port=6060` line in that file; the claim that line 121 of auto_test.py contains `start_port=6060` is unverified by the available material."
+  },
+  "finalizer_state_edit_attempts": 0,
+  "finalizer_state_edits": 0,
+  "worker_state_edits": 0
+}

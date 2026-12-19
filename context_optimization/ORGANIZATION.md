@@ -106,3 +106,9 @@ SWE-Gym：datasets/swe_gym/environment.py提供Docker环境和官方测试评分
 `general_dag_mend/` 保存证据条目索引、`mend` 修订和证据链查询版，独立于原 `general_dag/`。本次从本地当前默认版本整理，仅调整包导入；提示词和算法不变，尚未实现信息掩蔽。CodeQA 配置和选定结果按职责放在 `experiments/codeqa/general_dag_mend/`；原50题汇总不被替换。冻结运行保留实际源码快照和原始字节，维护源码的来源与导入调整见 `general_dag_mend/promotion.json`。
 
 2026-12-17将该版本18道不同CodeQA题纳入 `experiments/codeqa/general_dag_mend/`，与历史50题及2026-12-14的40条后续轨迹分开。总选择清单现58条、54道不同任务；18题仅计每题一次，39号原失败记录作为恢复支持不额外计数。原始文件逐字节复制，源码归并为两个实际快照（仅恢复辅助路径不同）；本次没有调用模型。
+
+## 2026-12-19 当前版本替换
+
+`general_dag_mend/`已替换为最终提问交接版：没有子目标声明与逐轮检查；问题交接、并行拆分、精简证据观察、普通节点mend、只读finalizer及每节点RLM REPL。算法和提示词与39/50实验字节一致。运行适配与结果在`experiments/codeqa/question_dag/`，保留全部50题、39首次接口失败与授权重试、08/10复用来源。旧general_dag和旧18题mend实验属于历史对照。
+
+本次用户明确要求永久清理本对话中除最终实验外的中间尝试；只在`_local/question_handoff`中按清单清理，辩论目录及其公共代码和来源证据依赖不动。最终实验原件在迁入实验目录并校验无损压缩哈希后清理；冻结原始内容中的旧路径不改写。其他对话的内容和原有未提交RLM修改不在本次提交范围。

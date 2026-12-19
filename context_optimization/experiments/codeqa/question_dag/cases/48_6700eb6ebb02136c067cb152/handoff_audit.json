@@ -1,0 +1,113 @@
+{
+  "run": "C:\\Users\\37919\\Desktop\\context optimization\\context-dag\\context_optimization\\_local\\question_handoff\\batches\\stem_remaining30_20261219T081452607986Z\\cases\\48_6700eb6ebb02136c067cb152_20261219T082838190540Z",
+  "status": "concluded",
+  "error": null,
+  "predicted": "A",
+  "expected": "D",
+  "correct": false,
+  "nodes": [
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "F"
+  ],
+  "spawn_calls": 3,
+  "handoffs": [
+    {
+      "node": "B",
+      "question": "According to the requirements of the original question \"What is the difference between chunked-prefill scheduling and default scheduling in the code?\", In the vLLM scheduler source (vllm/core/scheduler.py, located at context index ~4928000-4981579), what does the schedule() method do differently when chunked prefill is enabled versus the default path? Specifically, does chunked-prefill scheduling prioritize prefill requests when updating waiting requests, prioritize prefill requests when updating running requests, or split prefill requests according to remaining budget? Quote the exact code branches and conditions (e.g. chunked_prefill_enabled checks, _schedule_prefills, _schedule_running, _schedule_swapped, _schedule_chunked_prefill) with their line context.",
+      "received_question": "According to the requirements of the original question \"What is the difference between chunked-prefill scheduling and default scheduling in the code?\", In the vLLM scheduler source (vllm/core/scheduler.py, located at context index ~4928000-4981579), what does the schedule() method do differently when chunked prefill is enabled versus the default path? Specifically, does chunked-prefill scheduling prioritize prefill requests when updating waiting requests, prioritize prefill requests when updating running requests, or split prefill requests according to remaining budget? Quote the exact code branches and conditions (e.g. chunked_prefill_enabled checks, _schedule_prefills, _schedule_running, _schedule_swapped, _schedule_chunked_prefill) with their line context.",
+      "answer": "In vllm/core/scheduler.py (context index ~4928000-4981579), the dispatch method is `_schedule` (the class method that selects the policy), not `schedule`. It branches exactly as:\n\n    def _schedule(self) -> SchedulerOutputs:\n        \"\"\"Schedule queued requests.\"\"\"\n        if self.scheduler_config.chunked_prefill_enabled:\n            return self._schedule_chunked_prefill()\n        else:\n            return self._schedule_default()\n\nDEFAULT PATH (`_schedule_default`, seg[43097:47913]): docstring says 'The current policy is designed to optimize the throughput. First, it batches as many prefill requests as possible. And it schedules decodes.' It calls `self._schedule_prefills(budget, curr_loras, enable_chunking=False)` first (when `not self.swapped`), and only if `len(prefills.seq_groups) == 0` does it call `self._schedule_running(budget, curr_loras, enable_chunking=False)` and then `_schedule_swapped`. It asserts `len(running_scheduled.prefill_seq_groups) == 0` with the comment 'There should be no prefill from running queue because this policy doesn't allow chunked prefills.' So the default path prioritizes PREFILL requests.\n\nCHUNKED-PREFILL PATH (`_schedule_chunked_prefill`, seg[47913:52120]): docstring says 'This policy 1. schedule as many decoding requests as possible. 2. schedule chunked prefill requests that are not finished. 3. schedule swapped request. 4. schedule new prefill requests.' It calls `self._schedule_running(budget, curr_loras, enable_chunking=True)` FIRST ('Decoding should be always scheduled first by fcfs.'), then `_schedule_swapped`, then `_schedule_prefills(budget, curr_loras, enable_chunking=True)`. The inline comment states: 'By default, vLLM scheduler prioritizes prefills. Once chunked prefill is enabled, the policy is changed to prioritize decode requests.' So chunked-prefill scheduling prioritizes DECODE (running) requests, not prefill.\n\nRegarding the 'split prefill according to remaining budget' option: `_schedule_prefills` (seg[36558:43097]) accepts `enable_chunking`; when True, `_get_num_new_tokens(..., enable_chunking, budget)` may return fewer than the full prompt length, and the docstring says 'If True, seq group can be chunked and only a chunked number of tokens are scheduled if budget.num_batched_tokens has not enough capacity to schedule all tokens.' This chunking/splitting is a mechanism enabled in the chunked-prefill path, but it is not the policy-level difference the question asks about; the distinguishing difference is the priority order (decode-first vs prefill-first).\n\nTherefore, among the choices, the correct characterization is that chunked-prefill scheduling prioritizes decoding requests when updating waiting/running requests (choice 0), and NOT 'prioritize prefill requests when updating waiting requests' (choice 1) nor 'prioritize prefill requests when updating running requests' (choice 2). Choice 3 ('split prefill requests according to remaining budget') describes the chunking mechanism, not the scheduling-priority difference. The exact code evidence: `_schedule` dispatch at seg[52060:52120]; `_schedule_default` prefill-first ordering and its assert that running has no prefill groups; `_schedule_chunked_prefill` decode-first ordering with the explicit comment 'the policy is changed to prioritize decode requests'.",
+      "question_matches": true,
+      "answer_archived": true,
+      "question_answered": true,
+      "answer_visible_to_finalizer": true
+    },
+    {
+      "node": "C",
+      "question": "According to the requirements of the original question \"What is the difference between chunked-prefill scheduling and default scheduling in the code?\", In the vLLM scheduler source (vllm/core/scheduler.py, located at context index ~4928000-4981579), how does the default (non-chunked-prefill) scheduling path order and process the waiting, running, and swapped queues? Quote the exact code showing the order in which _schedule_prefills, _schedule_running, and _schedule_swapped are called and what each does, so the default behavior can be contrasted with chunked-prefill behavior.",
+      "received_question": "According to the requirements of the original question \"What is the difference between chunked-prefill scheduling and default scheduling in the code?\", In the vLLM scheduler source (vllm/core/scheduler.py, located at context index ~4928000-4981579), how does the default (non-chunked-prefill) scheduling path order and process the waiting, running, and swapped queues? Quote the exact code showing the order in which _schedule_prefills, _schedule_running, and _schedule_swapped are called and what each does, so the default behavior can be contrasted with chunked-prefill behavior.",
+      "answer": "Default (non-chunked-prefill) scheduling path in vllm/core/scheduler.py (context index ~4928000-4981579):\n\nDISPATCHER: `_schedule()` (index ~4980064) branches on `self.scheduler_config.chunked_prefill_enabled`: if True it returns `self._schedule_chunked_prefill()`, else `self._schedule_default()`.\n\n`_schedule_default()` (index ~4971097) docstring: \"The current policy is designed to optimize the throughput. First, it batches as many prefill requests as possible. And it schedules decodes. If there's a pressure on GPU memory, decode requests can be swapped or preempted.\"\n\nOrder of operations in `_schedule_default`:\n1. Build `SchedulingBudget`; first add all `self.running` seq groups' num_seqs to the budget (so prefill doesn't exceed max_num_seqs).\n2. `if not self.swapped:` -> `prefills = self._schedule_prefills(budget, curr_loras, enable_chunking=False)` — i.e. PREFILLS ARE SCHEDULED FIRST (only when nothing is swapped).\n3. `if len(prefills.seq_groups) == 0:` -> `running_scheduled = self._schedule_running(budget, curr_loras, enable_chunking=False)` — decodes are scheduled ONLY IF no prefills were scheduled (\"Don't schedule decodes if prefills are scheduled\").\n4. Inside that same branch, `if len(running_scheduled.preempted) + len(running_scheduled.swapped_out) == 0:` -> `swapped_in = self._schedule_swapped(budget, curr_loras)` — swapped-in only if nothing was preempted/swapped out.\n5. Update queues: `self.waiting.extendleft(running_scheduled.preempted)`; running gets prefills then decode groups then swapped-in decodes; `self.swapped.extend(running_scheduled.swapped_out)`.\n6. Asserts `len(running_scheduled.prefill_seq_groups) == 0` and `len(swapped_in.prefill_seq_groups) == 0` (\"There should be no prefill from running queue because this policy doesn't allow chunked prefills\").\n7. Merge: if prefills exist, scheduled = prefills + running decodes; else scheduled = running decodes; then extend with swapped-in decodes.\n\nSo the default path is PREFILL-FIRST: it prioritizes prefill requests (from the waiting queue) and only schedules running/decode requests when no prefill was scheduled; swapped-in is last and only when no preemption occurred.\n\nCONTRAST with `_schedule_chunked_prefill()` (index ~4975927): docstring says \"1. schedule as many decoding requests as possible. 2. schedule chunked prefill requests that are not finished. 3. schedule swapped request. 4. schedule new prefill requests.\" Its call order is `_schedule_running(enable_chunking=True)` FIRST, then `_schedule_swapped`, then `_schedule_prefills(enable_chunking=True)` LAST. Comment: \"By default, vLLM scheduler prioritizes prefills. Once chunked prefill is enabled, the policy is changed to prioritize decode requests.\"\n\nKey difference: default scheduling prioritizes PREFILL requests (schedules prefills first, decodes only if no prefill), whereas chunked-prefill scheduling prioritizes DECODE requests (schedules running/decodes first, prefills last). This corresponds to choice 1: \"Chunked-prefill scheduling prioritize prefill requests when updating waiting requests\" is NOT what the code shows; the code shows chunked-prefill prioritizes decode. The default path prioritizes prefill. (Note: the question's option set is being evaluated by the parent; this node establishes the default-path ordering and the explicit contrast comment.)",
+      "question_matches": true,
+      "answer_archived": true,
+      "question_answered": true,
+      "answer_visible_to_finalizer": true
+    },
+    {
+      "node": "D",
+      "question": "According to the requirements of the original question \"What is the difference between chunked-prefill scheduling and default scheduling in the code?\", In the vLLM scheduler source (vllm/core/scheduler.py, located at context index ~4928000-4981579), what does the _schedule_chunked_prefill method (or the chunked-prefill branch) do with the remaining token budget and how does it split prefill requests? Quote the exact code that computes token_chunk_size / remaining budget and how prefill requests are chunked, and whether it prioritizes prefill over decode.",
+      "received_question": "According to the requirements of the original question \"What is the difference between chunked-prefill scheduling and default scheduling in the code?\", In the vLLM scheduler source (vllm/core/scheduler.py, located at context index ~4928000-4981579), what does the _schedule_chunked_prefill method (or the chunked-prefill branch) do with the remaining token budget and how does it split prefill requests? Quote the exact code that computes token_chunk_size / remaining budget and how prefill requests are chunked, and whether it prioritizes prefill over decode.",
+      "answer": "The chunked-prefill branch is confirmed: `_schedule_chunked_prefill` chunks prefill requests by remaining token budget via `_get_num_new_tokens` (`num_new_tokens = min(num_new_tokens, remaining_token_budget)`), and schedules decode before prefill, whereas `_schedule_default` schedules prefills first with `enable_chunking=False`. The exact mapping to the provided choices (especially whether choice 3 or a decode-priority choice is the intended answer) remains to be verified.",
+      "question_matches": true,
+      "answer_archived": true,
+      "question_answered": true,
+      "answer_visible_to_finalizer": true
+    },
+    {
+      "node": "E",
+      "question": "According to the requirements of the original question \"What is the difference between chunked-prefill scheduling and default scheduling in the code?\", Given the confirmed code: `_schedule_chunked_prefill` calls `_schedule_running(..., enable_chunking=True)` first (decode prioritized), then `_schedule_prefills(..., enable_chunking=True)`, and `_get_num_new_tokens` computes `num_new_tokens = min(num_new_tokens, remaining_token_budget)` when `enable_chunking and len(seqs)==1`; while `_schedule_default` calls `_schedule_prefills(..., enable_chunking=False)` first and asserts no prefill from running queue. Which single choice (0: prioritize decoding when updating waiting; 1: prioritize prefill when updating waiting; 2: prioritize prefill when updating running; 3: split prefill according to remaining budget) best matches the code, and does the decode-priority behavior contradict choice 3? Quote the exact lines that decide.",
+      "received_question": "According to the requirements of the original question \"What is the difference between chunked-prefill scheduling and default scheduling in the code?\", Given the confirmed code: `_schedule_chunked_prefill` calls `_schedule_running(..., enable_chunking=True)` first (decode prioritized), then `_schedule_prefills(..., enable_chunking=True)`, and `_get_num_new_tokens` computes `num_new_tokens = min(num_new_tokens, remaining_token_budget)` when `enable_chunking and len(seqs)==1`; while `_schedule_default` calls `_schedule_prefills(..., enable_chunking=False)` first and asserts no prefill from running queue. Which single choice (0: prioritize decoding when updating waiting; 1: prioritize prefill when updating waiting; 2: prioritize prefill when updating running; 3: split prefill according to remaining budget) best matches the code, and does the decode-priority behavior contradict choice 3? Quote the exact lines that decide.",
+      "answer": "Confirmed from source: chunked-prefill schedules running/decodes first (enable_chunking=True) then prefills, with explicit comment that the policy changes to prioritize decode requests; default schedules prefills first (enable_chunking=False) and only schedules decodes if no prefills. `_get_num_new_tokens` caps num_new_tokens by remaining_token_budget when enable_chunking and len(seqs)==1. Choice 0 matches the policy-level difference; choice 3 describes the chunking mechanism and is not contradicted by decode-priority. The single-choice mapping remains to be judged.",
+      "question_matches": true,
+      "answer_archived": true,
+      "question_answered": true,
+      "answer_visible_to_finalizer": true
+    },
+    {
+      "node": "F",
+      "question": "According to the requirements of the original question \"What is the difference between chunked-prefill scheduling and default scheduling in the code?\", Given the confirmed source lines: `_schedule_chunked_prefill` docstring \"1. schedule as many decoding requests as possible. 2. schedule chunked prefill requests that are not finished. 3. schedule swapped request. 4. schedule new prefill requests.\" and its call order `_schedule_running(enable_chunking=True)` first then `_schedule_swapped` then `_schedule_prefills(enable_chunking=True)`, with comment \"Once chunked prefill is enabled, the policy is changed to prioritize decode requests\"; `_schedule_default` calls `_schedule_prefills(enable_chunking=False)` first and only calls `_schedule_running(enable_chunking=False)` when `len(prefills.seq_groups)==0`; and `_get_num_new_tokens` sets `num_new_tokens = min(num_new_tokens, remaining_token_budget)` when `enable_chunking and len(seqs)==1` — which single choice (0: prioritize decoding when updating waiting; 1: prioritize prefill when updating waiting; 2: prioritize prefill when updating running; 3: split prefill according to remaining budget) best matches the code, and does the decode-priority behavior contradict choice 3? Quote the exact lines that decide.",
+      "received_question": "According to the requirements of the original question \"What is the difference between chunked-prefill scheduling and default scheduling in the code?\", Given the confirmed source lines: `_schedule_chunked_prefill` docstring \"1. schedule as many decoding requests as possible. 2. schedule chunked prefill requests that are not finished. 3. schedule swapped request. 4. schedule new prefill requests.\" and its call order `_schedule_running(enable_chunking=True)` first then `_schedule_swapped` then `_schedule_prefills(enable_chunking=True)`, with comment \"Once chunked prefill is enabled, the policy is changed to prioritize decode requests\"; `_schedule_default` calls `_schedule_prefills(enable_chunking=False)` first and only calls `_schedule_running(enable_chunking=False)` when `len(prefills.seq_groups)==0`; and `_get_num_new_tokens` sets `num_new_tokens = min(num_new_tokens, remaining_token_budget)` when `enable_chunking and len(seqs)==1` — which single choice (0: prioritize decoding when updating waiting; 1: prioritize prefill when updating waiting; 2: prioritize prefill when updating running; 3: split prefill according to remaining budget) best matches the code, and does the decode-priority behavior contradict choice 3? Quote the exact lines that decide.",
+      "answer": "Choice 0 best matches the code: \"Chunked-prefill scheduling prioritize decoding requests when updating waiting requests.\" The decode-priority behavior does NOT contradict choice 3; choice 3 describes the chunking mechanism, which coexists with decode-priority.\n\nExact deciding lines (vllm/core/scheduler.py, context index ~4928000-4981579):\n\n1) `_schedule_chunked_prefill` docstring (index 4975913): \"This policy 1. schedule as many decoding requests as possible. 2. schedule chunked prefill requests that are not finished. 3. schedule swapped request. 4. schedule new prefill requests.\"\n\n2) Its call order — decode first:\n```\n# Decoding should be always scheduled first by fcfs.\nrunning_scheduled = self._schedule_running(budget, curr_loras, enable_chunking=True)\n...\nswapped_in = self._schedule_swapped(budget, curr_loras)\n...\nprefills = self._schedule_prefills(budget, curr_loras, enable_chunking=True)\n```\n\n3) The explicit policy comment (in the \"Update new running requests\" block):\n```\n# By default, vLLM scheduler prioritizes prefills.\n# Once chunked prefill is enabled,\n# the policy is changed to prioritize decode requests.\n```\n\n4) `_schedule_default` (index 4971097) is prefill-first:\n```\nprefills = self._schedule_prefills(budget, curr_loras, enable_chunking=False)\n...\n# Don't schedule decodes if prefills are scheduled.\nif len(prefills.seq_groups) == 0:\n    running_scheduled = self._schedule_running(budget, curr_loras, enable_chunking=False)\n```\n\n5) The chunking mechanism (choice 3) in `_get_num_new_tokens` (index 4998590):\n```\nif enable_chunking and len(seqs) == 1:\n    remaining_token_budget = budget.remaining_token_budget()\n    ...\n    else:\n        num_new_tokens = min(num_new_tokens, remaining_token_budget)\n```\n\nReasoning: The policy-level difference between chunked-prefill and default scheduling is the priority order — chunked-prefill schedules running/decode requests first (`_schedule_running(enable_chunking=True)`) and prefills last, whereas default schedules prefills first and decodes only if no prefills were scheduled. This matches choice 0 (prioritize decoding). Choice 1 and choice 2 (prioritize prefill) describe the default path, not chunked-prefill. Choice 3 (split prefill according to remaining budget) describes the chunking mechanism (`min(num_new_tokens, remaining_token_budget)`), which is a separate feature enabled alongside decode-priority; the two are complementary, so decode-priority does not contradict choice 3. Since the question asks for the single best match for the difference in scheduling policy, the answer is 0.",
+      "question_matches": true,
+      "answer_archived": true,
+      "question_answered": true,
+      "answer_visible_to_finalizer": true
+    }
+  ],
+  "peak_concurrent_workers": 3,
+  "peak_concurrent_provider_requests": 3,
+  "mixed_control_rejections": 0,
+  "recovered_mixed_control_rejections": 0,
+  "protocol_rejections": [],
+  "incoming_questions_retained": true,
+  "compact_node_memories": true,
+  "no_subgoal_declaration_calls": true,
+  "no_per_turn_progress_fields": true,
+  "summary_only_observations": true,
+  "four_field_findings": true,
+  "summary_observation_count": 38,
+  "summary_evidence_ref_count": 47,
+  "archived_trajectory_messages": 74,
+  "split_and_answer_confirmed": true,
+  "thinking_disabled": true,
+  "reported_reasoning_tokens": 0,
+  "models": [
+    "DeepSeek-V4.1-Flash"
+  ],
+  "model_calls": 50,
+  "usage": {
+    "prompt_tokens": 567750,
+    "completion_tokens": 13903,
+    "total_tokens": 581653
+  },
+  "elapsed_seconds": 104.906,
+  "tool_errors": [
+    {
+      "event": "summary_error",
+      "node": "A",
+      "error": "evidence_refs must be nonempty and use available original tool-result IDs; control receipts are not source evidence"
+    },
+    {
+      "event": "summary_error",
+      "node": "D",
+      "error": "evidence_refs must be nonempty and use available original tool-result IDs; control receipts are not source evidence"
+    },
+    {
+      "event": "summary_error",
+      "node": "E",
+      "error": "evidence_refs must be nonempty and use available original tool-result IDs; control receipts are not source evidence"
+    }
+  ]
+}
