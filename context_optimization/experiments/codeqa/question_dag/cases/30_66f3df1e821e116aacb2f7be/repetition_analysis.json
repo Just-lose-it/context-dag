@@ -1,0 +1,36 @@
+{
+  "definition": "Same node, same environment tool, identical arguments; only executed actions counted. Cross-node overlap is excluded.",
+  "environment_calls_by_node": {
+    "A": 24,
+    "C": 9,
+    "B": 4,
+    "D": 6
+  },
+  "repeated_groups": [
+    {
+      "node": "C",
+      "tool": "repl",
+      "arguments": {
+        "code": "import re\n# Search for the SStruct matrix section in the manual\nfor pat in [r'SStruct Matrix', r'SStructMatrix', r'structured matrix', r'Set up a SStruct']:\n    print('### PATTERN', pat)\n    cnt=0\n    for m in re.finditer(pat, context):\n        s = m.start()\n        seg = context[s-100:s+400]\n        print(s, repr(seg[:500]))\n        cnt+=1\n        if cnt>15: break\n    print()"
+      },
+      "executions": 2,
+      "duplicate_executions": 1,
+      "unique_result_hashes": 2,
+      "evidence_refs": [
+        "C:7:call_047_0",
+        "C:8:call_048_0"
+      ]
+    }
+  ],
+  "exact_duplicate_executions": 1,
+  "largest_same_call_count": 2,
+  "turn_limited_nodes": [],
+  "node_answers": {
+    "B": "The HYPRE_SStructMatrixCreate function is defined in the HYPRE source (file including \"_hypre_sstruct_mv.h\") with the exact signature:\n\nHYPRE_Int\nHYPRE_SStructMatrixCreate( MPI_Comm              comm,\n                           HYPRE_SStructGraph    graph,\n                           HYPRE_SStructMatrix  *matrix_ptr )\n\nSo the exact parameters are: (1) MPI_Comm comm, (2) HYPRE_SStructGraph graph, (3) HYPRE_SStructMatrix *matrix_ptr (output pointer).\n\nThe body shows which arguments it uses:\n- comm is stored directly: hypre_SStructMatrixComm(matrix) = comm;\n- graph is used to derive everything else:\n  - hypre_SStructStencil ***stencils = hypre_SStructGraphStencils(graph);\n  - hypre_SStructMatrixNDim(matrix) = hypre_SStructGraphNDim(graph);\n  - hypre_SStructGraphRef(graph, &hypre_SStructMatrixGraph(matrix));\n  - nparts = hypre_SStructGraphNParts(graph);\n  - pgrid = hypre_SStructGraphPGrid(graph, part); nvars = hypre_SStructPGridNVars(pgrid);\n  - rectangular check via hypre_SStructGraphGrid(graph) vs hypre_SStructGraphDomainGrid(graph)\n  - size += hypre_SStructGraphUEMaxSize(graph);\n- matrix_ptr is written at the end: *matrix_ptr = matrix;\n\nTherefore the object that must already exist to call it is a HYPRE_SStructGraph (the graph must be created and, per the examples, assembled before this call). The MPI communicator is also required. No HYPRE_SStructGrid or stencil is passed directly as a parameter; the grid and stencils are reached through the graph argument. This supports the choice that creation requires an MPI communicator and a HYPRE_SStructGraph (choices 0 or 2), not a grid/stencil (choices 1 or 3).\n\nEvidence: definition quoted from context at the HYPRE_SStructMatrixCreate implementation (repl exec_002/exec_003/exec_004); example call sites HYPRE_SStructMatrixCreate(MPI_COMM_WORLD, graph, &A) after HYPRE_SStructGraphAssemble(graph).\n\nUncertainty: this node only establishes the creation inputs; the finalizing procedure (Assemble vs SetBoxValues) is outside this node's scope and was not re-verified here.",
+    "D": "The HYPRE reference manual or user guide text stating the required inputs for HYPRE_SStructMatrixCreate and describing HYPRE_SStructMatrixAssemble as the finalizing collective call was NOT located in the inspected context. All occurrences of 'SStructMatrixCreate' are in example/test source, the Fortran interface, or the C implementation; the only 'reference manual' string is an unrelated PCG comment; and the 'collective call finalizing the matrix assembly' phrase is a comment in the SStruct example source, not documentation. Therefore the documentation claim cannot be quoted or confirmed from the available material. Code-level evidence (A:S1–A:S5) supports creation from an MPI communicator plus a HYPRE_SStructGraph and finalization via HYPRE_SStructMatrixAssemble, but the specific reference-manual/user-guide statement remains unverified.",
+    "C": "In the HYPRE SStruct examples, the documented sequence between HYPRE_SStructMatrixCreate and the point where the matrix is 'ready to be used' is:\n\n1. HYPRE_SStructMatrixCreate(comm, graph, &A) — created from an MPI communicator and a previously assembled HYPRE_SStructGraph (the graph is built from the grid and stencils).\n2. HYPRE_SStructMatrixSetObjectType(A, object_type) — optional storage-type selection.\n3. HYPRE_SStructMatrixInitialize(A) — 'get ready to set values'.\n4. HYPRE_SStructMatrixSetBoxValues(...) (or SetValues / AddFEMValues) — set coefficients.\n5. HYPRE_SStructMatrixAssemble(A) — the finalizing call.\n\nHYPRE_SStructMatrixAssemble is explicitly described in the example comments as 'a collective call finalizing the matrix assembly. The matrix is now ``ready to be used'''. HYPRE_SStructMatrixSetBoxValues is only used to set coefficients and is NOT the finalizing/collective call. This is consistent across many SStruct examples (e.g., the structured, FEM, and discrete-gradient examples).\n\nLimitation: The reference manual/user-guide prose explicitly stating the required creation inputs (communicator + graph vs. grid/stencil) was not directly located in the inspected text; the creation-input conclusion rests on the example code and the HYPRE_SStructMatrixCreate signature (MPI_Comm, HYPRE_SStructGraph, HYPRE_SStructMatrix*), which derives ndim/nparts/stencils/pgrid from the graph."
+  },
+  "finalizer_state_edit_attempts": 0,
+  "finalizer_state_edits": 0,
+  "worker_state_edits": 0
+}

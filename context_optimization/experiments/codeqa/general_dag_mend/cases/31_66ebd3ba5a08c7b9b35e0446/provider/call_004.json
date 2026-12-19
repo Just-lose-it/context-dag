@@ -1,0 +1,411 @@
+{
+  "request": {
+    "model": "DeepSeek-V4.1-Flash",
+    "temperature": 0,
+    "thinking": {
+      "type": "disabled"
+    },
+    "max_tokens": 3072,
+    "messages": [
+      {
+        "role": "system",
+        "content": "### Investigation and the check at the end of each reply\n\nThe default workflow is: locate source ranges, delegate their reading, then synthesize the returned findings. Initial orientation identifies where to investigate; it does not establish the answer.\n\nEvidence must establish the relationship asserted by the claim; matching its terms or concepts is not sufficient.\n\nUse environment tools to search, read, or perform necessary operations. Search results locate relevant material; trace the relevant behavior through complete functions and their callers. If output is clipped, read the missing part in smaller ranges. Use `execute_bash` for commands and `str_replace_editor` to view or edit permitted files.\n\nAfter declaring a subgoal, return a JSON object with `content`, `actions`, and finally `check_subgoal`. `actions` is a nonempty array of objects containing `tool` and its exact `arguments`. Environment actions may be batched; `spawn`, `yield`, or `mend` must be the only action in its reply. The supplied response schema defines available tools and arguments. Initialization uses its supplied tool or declaration interface instead; call `set_subgoal` separately from environment tools.\n\n`check_subgoal` contains `complete` and a brief `reason`. Assess only observations already returned before this reply, not results of actions you are now requesting. Update the check in the next reply after results arrive; no separate check call is needed.\n```json\n{\"content\":\"The input conversion function has been located; its caller still needs checking.\",\"actions\":[{\"tool\":\"execute_bash\",\"arguments\":{\"command\":\"sed -n '120,180p' /testbed/input/context.txt\"}}],\"check_subgoal\":{\"complete\":false,\"reason\":\"The calling relationship is unverified; the requested reading has not returned yet.\"}}\n```\n`complete` indicates whether this subgoal's completion condition has been reached, not whether the overall task is finished or every conclusion is correct. When essential evidence is missing, continue investigating or hand off the unresolved issue. Once the condition is reached, delegate through `spawn` or end through `yield`. You may also hand off or end when blocked, preserving the reason and uncertain conclusions.\n\n### spawn: delegate subsequent work and permanently end this node\n\nDelegate independently investigable unknowns before resolving them yourself; knowing their answers is not a prerequisite for delegation. Assign uncovered independent scopes together and leave dependent work to a later stage. Children run in the next stage and do not return to this node. Supply only `assigned_scope` and `sources`; the runtime assigns IDs.\n\nThe following action objects belong inside the `actions` array.\n\nExample: the same workflow through `spawn` and `yield`:\n1. A uses `spawn` to assign B, C, and D, then ends.\n2. B's investigation is blocked: it uses `spawn` to create E with the exact missing relationship and what has already been checked; E investigates and uses `yield` to report evidence or remaining uncertainty.\n3. C uses `spawn` to request three separate judgments of the same question, without prescribing an answer. Each judgment node reads the relevant source and uses `yield` to report a candidate answer, evidence, and uncertainty.\n4. D uses `spawn` to assign a reviewer to check its finding against the source: \"Pay particular attention to the unverified condition on which this conclusion depends.\" The reviewer uses `yield` to report whether it holds and why.\n5. Once these branches finish, the finalizer compares their findings and votes, expands records with `read_dag` when needed, and either answers or uses `spawn` for a remaining dispute before resuming.\nChildren run after the current stage ends, so C's judgment nodes can use B and D's archived findings; they must retain B's unresolved issue. The runtime assigns the actual child IDs. Ordinary nodes never resume after `spawn`; the finalizer does. Use only the branches needed by the task.\n\nHand off unfinished or blocked work:\n```json\n{\"tool\":\"spawn\",\"arguments\":{\"nodes\":[{\"assigned_scope\":\"The target function's actual call site remains unidentified. Investigate callers, imports, and configuration entry points; report what is found and what cannot be confirmed.\",\"sources\":[\"B\"]}]}}\n```\nState what is done, where progress stopped, and what is needed. Not found does not mean nonexistent.\n\nInvestigate a specific conflict:\n```json\n{\"tool\":\"spawn\",\"arguments\":{\"nodes\":[{\"assigned_scope\":\"One node places the module in input encoding, another in feature fusion. Check its definition and call chain and report evidence supporting or contradicting both interpretations. Pay particular attention to the actual processing stage rather than the module's name.\",\"sources\":[\"B\",\"D\"]}]}}\n```\nObtain separate judgments of the full question for later synthesis:\n```json\n{\"tool\":\"spawn\",\"arguments\":{\"nodes\":[{\"assigned_scope\":\"Judge the original question using relevant source material, focusing on code definitions and calling relationships. Give a candidate answer, evidence, and uncertainties. Answer only when the evidence is sufficient and you are confident.\",\"sources\":[\"B\",\"D\",\"E\"]},{\"assigned_scope\":\"Judge the original question using relevant source material, focusing on documentation statements and the complete conditions of each option. Give a candidate answer, evidence, and uncertainties. Answer only when the evidence is sufficient and you are confident.\",\"sources\":[\"B\",\"D\",\"E\"]}]}}\n```\nJudging the full question is a later, explicitly assigned synthesis phase, not an initial reading subgoal. Pass earlier conclusions as hypotheses to test, not as established premises or an expected answer. After the initiating node ends and judgments are archived, a later ordinary node or the finalizer can compare candidate answers, votes, and evidence. Resolve explicit contradictions rather than relying solely on a majority. Different local facts from chunk reading are not separate votes on the same question.\n\nLet a later node choose its next phase:\n```json\n{\"tool\":\"spawn\",\"arguments\":{\"nodes\":[{\"assigned_scope\":\"\",\"sources\":[\"B\",\"D\",\"E\"]}]}}\n```\nA complete decomposition reply includes its progress check at the end:\n```json\n{\"content\":\"Two separate investigation scopes are ready for handoff.\",\"actions\":[{\"tool\":\"spawn\",\"arguments\":{\"nodes\":[{\"assigned_scope\":\"Verify the connection between configuration and input handling.\",\"sources\":[\"A\"]},{\"assigned_scope\":\"Verify the connection between inputs and model computation.\",\"sources\":[\"A\"]}]}}],\"check_subgoal\":{\"complete\":true,\"reason\":\"The decomposition plan is ready; the delegated investigations are not yet complete.\"}}\n```\n\n### yield: end this node directly\n\nUse this when no further children are needed. The node will not resume; the runtime generates its summary automatically.\n\nCompleted investigation:\n```json\n{\"content\":\"The relevant calling relationship and source locations have been recorded.\",\"actions\":[{\"tool\":\"yield\",\"arguments\":{}}],\"check_subgoal\":{\"complete\":true,\"reason\":\"The required definition and call-site evidence has been obtained.\"}}\n```\nUnable to continue with unresolved uncertainty:\n```json\n{\"content\":\"The supplied material omits the called module, so its behavior is not established.\",\"actions\":[{\"tool\":\"yield\",\"arguments\":{}}],\"check_subgoal\":{\"complete\":false,\"reason\":\"The source needed for verification is unavailable.\"}}\n```\nEnding a node does not declare the subgoal or overall task complete.\n\n### read_dag: inspect findings or complete records\n\nEarlier nodes are represented by their subgoals and summaries. Expand records to check evidence, understand investigations, or avoid repeating work. These action objects belong inside `actions`.\n\nGraph and all archived summaries:\n```json\n{\"tool\":\"read_dag\",\"arguments\":{}}\n```\nSelected summaries and complete interactions:\n```json\n{\"tool\":\"read_dag\",\"arguments\":{\"node_ids\":[\"B\",\"D\"]}}\n```\nA finding and its evidence chain:\n```json\n{\"tool\":\"read_dag\",\"arguments\":{\"item_ids\":[\"B:S2\"]}}\n```\nUse either `node_ids` or `item_ids` in one call. A chain includes necessary dependencies, original evidence with tool arguments, update records, replacements, and affected findings. Read the chain before judging a finding from its summary alone.\nComplete interactions include replies, tool calls, and results. Previously expanded records of other nodes are represented by `trajectory_refs`; use their `node_ids` to read them when needed. Assess these readings only after results return.\n\n### mend: repair a finding's recorded state\n\nUse `mend` when checked evidence changes an earlier finding or confirms it after a relevant challenge. `supported` means the inspected evidence supports the stated conditions; `uncertain` means support is incomplete or conflicting; `withdrawn` means the judgment is retracted. These states annotate findings without hiding their text or the original trajectory. A supported finding is still open to correction.\n\nCall `mend` alone after the evidence has returned. Cite original tool-result IDs available to you, not the ID of a `read_dag` or `mend` response. The runtime manages revisions; if an update reports a stale finding, read its chain again before retrying.\n\nRetain a finding after checking an apparent counterexample:\n```json\n{\"tool\":\"mend\",\"arguments\":{\"item_id\":\"B:S2\",\"state\":\"supported\",\"reason\":\"An early return appeared to bypass resource cleanup. The inspected function places that return inside a try block whose finally clause closes the resource, so the early-return path still supports the original finding.\",\"evidence_refs\":[\"D:2:subgoal_012_0\"]}}\n```\nHere B:S2 states that the resource is closed on the early-return path. The evidence reference must point to the inspected function containing both the return and its finally clause. Record what was challenged and why the inspected evidence leaves the finding supported; the original conclusion may remain unchanged.\n\nRecord an unresolved condition:\n```json\n{\"tool\":\"mend\",\"arguments\":{\"item_id\":\"B:S2\",\"state\":\"uncertain\",\"reason\":\"The definition was inspected, but the actual caller has not been verified.\",\"evidence_refs\":[\"D:2:subgoal_012_0\"]}}\n```\nWithdraw an interpretation and link an already archived replacement:\n```json\n{\"tool\":\"mend\",\"arguments\":{\"item_id\":\"B:S2\",\"state\":\"withdrawn\",\"reason\":\"The verified caller places the module in feature fusion.\",\"evidence_refs\":[\"D:2:subgoal_012_0\"],\"replacement_id\":\"D:S1\"}}\n```\nThe IDs in examples are illustrative; use those returned in this run. Omit `replacement_id` when no replacement is archived yet. If this node establishes the correction, record the withdrawal now and explain the new finding for its automatic summary, which can link it through `supersedes`. Do not invent the new finding's ID. A necessary dependent becomes uncertain when its premise loses support; check affected findings rather than automatically declaring them false.\n\n### Shared handoff rules\n\nFinding states describe evidential support, while summary status describes subgoal progress: `achieved` means reached, `incomplete` means unfinished, and `blocked` means obstructed. Consider concrete evidence, node inferences, and unresolved issues together. Historical observations describe the state at that time; check the current environment when needed.\n\nWhen your investigation changes a relevant earlier finding, record it with `mend` before handing off or ending. Identify unresolved finding IDs and the missing evidence in subsequent assignments. Ordinary nodes handle issues within their scope; the finalizer reviews unresolved issues affecting the answer.\n\nTrace where values come from and how expressions are resolved before judging them. If that connection is unchecked, report it as unresolved rather than infer it from a name or a failed search. Text or `check_subgoal` alone does not end a node; use `spawn` or `yield`. The final `check_subgoal` field is a progress record, not an additional tool call."
+      },
+      {
+        "role": "user",
+        "content": "You are a node in a DAG, responsible for only one phase or subtask of the overall task, so that you can maintain a focused context. You are strongly encouraged to use `spawn` to delegate subsequent work rather than completing the entire task yourself.\n\n`original_task` defines the overall objective and constraints. If provided, `assigned_scope` limits this node's scope. Your `current_subgoal` is the single phase or subtask you advance in this node, selected from the upstream assignment or chosen yourself.\n\nYour context is a str with 453895 total characters, and is broken up into chunks of char lengths: [453895].\n\nTrying to investigate the whole task in one node makes verification less precise and risks truncated context. Choose a narrow subtask; do not set your subgoal to answering or investigating the entire `original_task`.\n\nRead the assigned scope and existing findings, then call `set_subgoal` alone to declare one objective and its completion condition before investigating it. With no assigned scope or prior findings, first locate source boundaries and delegate the reading. Otherwise, investigate your assigned scope; synthesize the full answer only when explicitly assigned that phase. End at your phase boundary rather than continuing into the next phase.\n\nInitialization data is supplied separately: `node`, `original_task`, `assigned_scope`, `sources`, `history`, and `current_subgoal` (initially null). Summary findings have system-assigned `item_id` values; `evidence_refs` cite system-assigned original tool-result IDs. Copy returned IDs rather than inventing them.\n\nThe following examples show the exact arguments of `set_subgoal`. On a mandatory declaration turn, return these arguments directly. Initial orientation instead uses the supplied `content` and `actions` schema with exactly one action and no `check_subgoal`.\n\nChoose a focused investigation:\n```json\n{\"subgoal\":\"Verify the input formats supported by the data-loading function.\",\"reason\":\"The options make different claims about accepted inputs.\",\"completion_condition\":\"Read the relevant functions and call sites and identify supported formats and limitations.\"}\n```\nFor the initial node, first identify independently readable ranges, then delegate them before resolving their unknowns yourself; knowing the answers is not a prerequisite for delegation. Choose decomposition and work assignment as this node's task:\n```json\n{\"subgoal\":\"Divide the relevant code reading among nodes and assign each a verification scope and required findings.\",\"reason\":\"Input handling and model computation can be investigated separately.\",\"completion_condition\":\"Identify separate reading scopes and specify the evidence and uncertainties each node should report.\"}\n```\nA single `spawn` may create at most the remaining node budget: the DAG allows 12 nodes in total, including existing nodes. When only A exists, up to 11 children can be created. Choose the number by scope and leave room for later subdivision or verification.\n\nExample: choosing subgoals across a complete workflow (labels are illustrative):\n- A chooses decomposition: locate source ranges and assign B an investigation, C the organization of independent judgments, and D a related verification.\n- B cannot establish a needed relationship; E chooses to trace that unresolved relationship, rather than repeat B's whole investigation.\n- C chooses to obtain three separate judgments of the original question; each judgment node checks the relevant source and reports its answer, support, and uncertainty.\n- D establishes a local finding; its reviewer chooses to test that finding against the source, focusing on a potentially missing condition.\n- The finalizer combines the recovered evidence, review, and three judgments. Agreement does not settle a contradiction with source evidence.\nThese are task-selection examples, not a required graph or mandatory vote count."
+      },
+      {
+        "role": "user",
+        "content": "{\"node\": \"A\", \"original_task\": \"Answer the following CodeQA multiple-choice question using only the supplied original code context.\\nThe complete original context is stored at /testbed/input/context.txt; it is not an executable repository checkout.\\nThe question and choices are also stored at /testbed/input/question.json. Input files are read-only.\\nUse the available environment tools to inspect the text. Commands start in /testbed; you may create scratch files there. Network access is disabled.\\nReturn a final JSON object with answer (exactly one of A, B, C, D) and evidence (a concise explanation citing relevant code locations or identifiers).\\n\\nQuestion: The Instant3D paper introduced significant innovations in accelerating 3D object generation by reducing the computational complexity typically seen in traditional 3D modeling methods. In contrast, OpenLRM adopts a large-scale reconstruction approach that leverages hybrid datasets like Objaverse and MVImgNet. Considering these two frameworks, how might OpenLRM\\u2019s use of hybrid datasets and a large reconstruction model introduce new challenges that were less emphasized in the Instant3D approach, especially in terms of real-time object generation and scaling?\\nOptions:\\nA. In the repo, OpenLRM\\u2019s reliance on large datasets like Objaverse and MVImgNet introduces challenges in balancing reconstruction fidelity with computational efficiency, particularly when scaling to more complex scenes compared to the more efficient architecture of Instant3D, which is optimized for real-time applications and lower-latency tasks, but this leads to a tradeoff in latency and scalability.\\nB. From the python files, we can see that  while Instant3D focuses heavily on computational efficiency for rapid object generation in real-time, OpenLRM\\u2019s large-scale reconstruction model prioritizes generalization across various 3D environments. However, the hybrid datasets, Objaverse and MVImgNet,  introduce issues with model overfitting to certain object types, leading to difficulties in scaling and maintaining real-time generation accuracy, unlike Instant3D\\u2019s streamlined approach.\\nC. In the core openlrm package, we see that OpenLRM\\u2019s approach focuses on generating high-fidelity 3D reconstructions using hybrid datasets, which can be computationally demanding. However, unlike Instant3D\\u2019s optimization for speed and lower resource usage, OpenLRM faces challenges in optimizing its memory consumption and real-time performance when scaling to larger datasets or more detailed reconstructions.\\nD. We can note from the codebase that the architectural difference between OpenLRM and Instant3D lies in their treatment of real-time constraints and scalability. OpenLRM is designed to reconstruct larger scenes and complex objects, which Instant3D resolves by focusing more narrowly on specific object categories and reducing the training dataset size to improve real-time performance.\", \"assigned_scope\": \"\", \"task\": \"Locate the source ranges needed for original_task and delegate their reading to focused nodes. This initial phase organizes the investigation; do not decide the answer here.\", \"sources\": [], \"history\": [], \"current_subgoal\": null}"
+      },
+      {
+        "role": "assistant",
+        "content": "I'll start by orienting myself in the provided context and question files to identify the relevant source ranges before delegating.",
+        "tool_calls": [
+          {
+            "id": "subgoal_001",
+            "type": "function",
+            "function": {
+              "name": "execute_bash",
+              "arguments": "{\"command\": \"ls -la /testbed/input/ && wc -l /testbed/input/context.txt && cat /testbed/input/question.json\"}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "subgoal_001",
+        "content": "{\"observation_id\": \"A:0:subgoal_001\", \"result\": {\"stdout\": \"total 448\\ndrwxrwxrwx 1 root   root      4096 Dec  9 09:04 .\\ndrwxr-xr-x 3 nobody nogroup     60 Dec 17 13:58 ..\\n-rwxrwxrwx 1 root   root    454629 Dec  9 09:04 context.txt\\n-rwxrwxrwx 1 root   root      2352 Dec  9 09:04 question.json\\n10862 /testbed/input/context.txt\\n{\\r\\n  \\\"question\\\": \\\"The Instant3D paper introduced significant innovations in accelerating 3D object generation by reducing the computational complexity typically seen in traditional 3D modeling methods. In contrast, OpenLRM adopts a large-scale reconstruction approach that leverages hybrid datasets like Objaverse and MVImgNet. Considering these two frameworks, how might OpenLRM\\u2019s use of hybrid datasets and a large reconstruction model introduce new challenges that were less emphasized in the Instant3D approach, especially in terms of real-time object generation and scaling?\\\",\\r\\n  \\\"choice_A\\\": \\\"In the repo, OpenLRM\\u2019s reliance on large datasets like Objaverse and MVImgNet introduces challenges in balancing reconstruction fidelity with computational efficiency, particularly when scaling to more complex scenes compared to the more efficient architecture of Instant3D, which is optimized for real-time applications and lower-latency tasks, but this leads to a tradeoff in latency and scalability.\\\",\\r\\n  \\\"choice_B\\\": \\\"From the python files, we can see that  while Instant3D focuses heavily on computational efficiency for rapid object generation in real-time, OpenLRM\\u2019s large-scale reconstruction model prioritizes generalization across various 3D environments. However, the hybrid datasets, Objaverse and MVImgNet,  introduce issues with model overfitting to certain object types, leading to difficulties in scaling and maintaining real-time generation accuracy, unlike Instant3D\\u2019s streamlined approach.\\\",\\r\\n  \\\"choice_C\\\": \\\"In the core openlrm package, we see that OpenLRM\\u2019s approach focuses on generating high-fidelity 3D reconstructions using hybrid datasets, which can be computationally demanding. However, unlike Instant3D\\u2019s optimization for speed and lower resource usage, OpenLRM faces challenges in optimizing its memory consumption and real-time performance when scaling to larger datasets or more detailed reconstructions.\\\",\\r\\n  \\\"choice_D\\\": \\\"We can note from the codebase that the architectural difference between OpenLRM and Instant3D lies in their treatment of real-time constraints and scalability. OpenLRM is designed to reconstruct larger scenes and complex objects, which Instant3D resolves by focusing more narrowly on specific object categories and reducing the training dataset size to improve real-time performance.\\\"\\r\\n}\\r\\n\", \"stderr\": \"\", \"exit_code\": 0, \"output_clipped\": false}}"
+      },
+      {
+        "role": "user",
+        "content": "Initial observations have returned. Now call set_subgoal to declare one bounded objective and its completion condition. Further investigation must belong to that objective."
+      },
+      {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [
+          {
+            "id": "subgoal_002",
+            "type": "function",
+            "function": {
+              "name": "set_subgoal",
+              "arguments": "{\"subgoal\": \"Locate and map the source ranges in /testbed/input/context.txt relevant to OpenLRM (hybrid datasets Objaverse/MVImgNet, large reconstruction model, memory/real-time/scaling) and to Instant3D (efficiency, real-time, latency), then delegate focused reading of each range.\", \"reason\": \"The question asks about OpenLRM's hybrid datasets and large reconstruction model versus Instant3D's efficiency, so I need to identify where these topics appear in the context before delegating their reading.\", \"completion_condition\": \"Identify the distinct source ranges covering OpenLRM datasets/model and Instant3D efficiency, and assign each range to a focused child node with the evidence it must report.\"}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "subgoal_002",
+        "content": "{\"observation_id\": \"A:1:subgoal_002\", \"result\": {\"current_subgoal\": {\"subgoal\": \"Locate and map the source ranges in /testbed/input/context.txt relevant to OpenLRM (hybrid datasets Objaverse/MVImgNet, large reconstruction model, memory/real-time/scaling) and to Instant3D (efficiency, real-time, latency), then delegate focused reading of each range.\", \"reason\": \"The question asks about OpenLRM's hybrid datasets and large reconstruction model versus Instant3D's efficiency, so I need to identify where these topics appear in the context before delegating their reading.\", \"completion_condition\": \"Identify the distinct source ranges covering OpenLRM datasets/model and Instant3D efficiency, and assign each range to a focused child node with the evidence it must report.\"}}}"
+      },
+      {
+        "role": "assistant",
+        "content": "{\"content\": \"Subgoal declared. Now I'll search the context for the key terms to map source ranges.\", \"check_subgoal\": {\"complete\": false, \"reason\": \"Source ranges not yet mapped; the grep results have not returned.\"}}",
+        "tool_calls": [
+          {
+            "id": "subgoal_003_0",
+            "type": "function",
+            "function": {
+              "name": "execute_bash",
+              "arguments": "{\"command\": \"cd /testbed/input && grep -n -i -E 'openlrm|instant3d|objaverse|mvimgnet|large reconstruction|real-time|latency|scaling|memory' context.txt | head -100\"}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "subgoal_003_0",
+        "content": "{\"observation_id\": \"A:2:subgoal_003_0\", \"result\": {\"stdout\": \"1:# OpenLRM: Open-Source Large Reconstruction Models\\n8:[![HF Demo](https://img.shields.io/badge/Demo-Huggingface%20Demo-blue)](https://huggingface.co/spaces/zxhezexin/OpenLRM)\\n23:- [2024.03.13] Update [training code](openlrm/runners/train) and release [OpenLRM v1.1.1](https://github.com/3DTopia/OpenLRM/releases/tag/v1.1.1).\\n24:- [2024.03.08] We have released the core [blender script](scripts/data/objaverse/blender_script.py) used to render Objaverse images.\\n25:- [2024.03.05] The [Huggingface demo](https://huggingface.co/spaces/zxhezexin/OpenLRM) now uses `openlrm-mix-base-1.1` model by default. Please refer to the [model card](model_card.md) for details on the updated model architecture and training settings.\\n26:- [2024.03.04] Version update v1.1. Release model weights trained on both Objaverse and MVImgNet. Codebase is majorly refactored for better usability and extensibility. Please refer to [v1.1.0](https://github.com/3DTopia/OpenLRM/releases/tag/v1.1.0) for details.\\n27:- [2024.01.09] Updated all v1.0 models trained on Objaverse. Please refer to [HF Models](https://huggingface.co/zxhezexin) and overwrite previous model weights.\\n28:- [2023.12.21] [Hugging Face Demo](https://huggingface.co/spaces/zxhezexin/OpenLRM) is online. Have a try!\\n29:- [2023.12.20] Release weights of the base and large models trained on Objaverse.\\n30:- [2023.12.20] We release this project OpenLRM, which is an open-source implementation of the paper [LRM](https://arxiv.org/abs/2311.04400).\\n36:git clone https://github.com/3DTopia/OpenLRM.git\\n37:cd OpenLRM\\n41:- Install requirements for OpenLRM first.\\n45:- Please then follow the [xFormers installation guide](https://github.com/facebookresearch/xformers?tab=readme-ov-file#installing-xformers) to enable memory efficient attention inside [DINOv2 encoder](openlrm/models/encoders/dinov2/layers/attention.py).\\n57:| openlrm-obj-small-1.1 | Objaverse | 12 | 512 | 32 | 224 | [HF](https://huggingface.co/zxhezexin/openlrm-obj-small-1.1) |\\n58:| openlrm-obj-base-1.1 | Objaverse | 12 | 768 | 48 | 336 | [HF](https://huggingface.co/zxhezexin/openlrm-obj-base-1.1) |\\n59:| openlrm-obj-large-1.1 | Objaverse | 16 | 1024 | 80 | 448 | [HF](https://huggingface.co/zxhezexin/openlrm-obj-large-1.1) |\\n60:| openlrm-mix-small-1.1 | Objaverse + MVImgNet | 12 | 512 | 32 | 224 | [HF](https://huggingface.co/zxhezexin/openlrm-mix-small-1.1) |\\n61:| openlrm-mix-base-1.1 | Objaverse + MVImgNet | 12 | 768 | 48 | 336 | [HF](https://huggingface.co/zxhezexin/openlrm-mix-base-1.1) |\\n62:| openlrm-mix-large-1.1 | Objaverse + MVImgNet | 16 | 1024 | 80 | 448 | [HF](https://huggingface.co/zxhezexin/openlrm-mix-large-1.1) |\\n81:  MODEL_NAME=\\\"zxhezexin/openlrm-mix-base-1.1\\\"\\n84:  python -m openlrm.launch infer.lrm --infer $INFER_CONFIG model_name=$MODEL_NAME image_input=$IMAGE_INPUT export_video=$EXPORT_VIDEO export_mesh=$EXPORT_MESH\\n99:- We provide the core [Blender script](scripts/data/objaverse/blender_script.py) used to render Objaverse images.\\n100:- Please refer to [Objaverse Rendering](https://github.com/allenai/objaverse-rendering) for other scripts including distributed rendering.\\n112:  accelerate launch --config_file $ACC_CONFIG -m openlrm.launch train.lrm --config $TRAIN_CONFIG\\n123:- The converted model will be saved under `exps/releases` by default and can be used for inference following the [inference guide](https://github.com/3DTopia/OpenLRM?tab=readme-ov-file#inference).\\n136:  title={Lrm: Large reconstruction model for single image to 3d},\\n144:@misc{openlrm,\\n145:  title = {OpenLRM: Open-Source Large Reconstruction Models},\\n148:  howpublished = {\\\\url{https://github.com/3DTopia/OpenLRM}},\\n154:- OpenLRM as a whole is licensed under the [Apache License, Version 2.0](LICENSE), while certain components are covered by [NVIDIA's proprietary license](LICENSE_NVIDIA). Users are responsible for complying with the respective licensing terms of each component.\\n158:# Model Card for OpenLRM V1.1\\n162:- This model card is for the [OpenLRM](https://github.com/3DTopia/OpenLRM) project, which is an open-source implementation of the paper [LRM](https://arxiv.org/abs/2311.04400).\\n163:- Information contained in this model card corresponds to [Version 1.1](https://github.com/3DTopia/OpenLRM/releases).\\n171:    | [openlrm-obj-small-1.1](https://huggingface.co/zxhezexin/openlrm-obj-small-1.1) | Objaverse |\\n172:    | [openlrm-obj-base-1.1](https://huggingface.co/zxhezexin/openlrm-obj-base-1.1) | Objaverse |\\n173:    | [openlrm-obj-large-1.1](https://huggingface.co/zxhezexin/openlrm-obj-large-1.1) | Objaverse |\\n174:    | [openlrm-mix-small-1.1](https://huggingface.co/zxhezexin/openlrm-mix-small-1.1) | Objaverse + MVImgNet |\\n175:    | [openlrm-mix-base-1.1](https://huggingface.co/zxhezexin/openlrm-mix-base-1.1) | Objaverse + MVImgNet |\\n176:    | [openlrm-mix-large-1.1](https://huggingface.co/zxhezexin/openlrm-mix-large-1.1) | Objaverse + MVImgNet |\\n275:    from openlrm.utils.preprocess import Preprocessor\\n289:def demo_openlrm(infer_impl):\\n321:    _TITLE = '''OpenLRM: Open-Source Large Reconstruction Models'''\\n325:            <a style=\\\"display:inline-block\\\" href='https://github.com/3DTopia/OpenLRM'><img src='https://img.shields.io/github/stars/3DTopia/OpenLRM?style=social'/></a>\\n328:        OpenLRM is an open-source implementation of Large Reconstruction Models.\\n332:        <strong>Disclaimer:</strong> This demo uses `openlrm-mix-base-1.1` model with 288x288 rendering resolution here for a quick demonstration.\\n348:                with gr.Tabs(elem_id=\\\"openlrm_input_image\\\"):\\n354:                with gr.Tabs(elem_id=\\\"openlrm_processed_image\\\"):\\n360:                with gr.Tabs(elem_id=\\\"openlrm_render_video\\\"):\\n368:                with gr.Tabs(elem_id=\\\"openlrm_attrs\\\"):\\n380:                            submit = gr.Button('Generate', elem_id=\\\"openlrm_generate\\\", variant='primary')\\n432:        \\\"APP_MODEL_NAME\\\": \\\"zxhezexin/openlrm-mix-base-1.1\\\",\\n438:    from openlrm.runners import REGISTRY_RUNNERS\\n439:    from openlrm.runners.infer.base_inferrer import Inferrer\\n444:            from openlrm.utils.proxy import no_proxy\\n445:            demo = no_proxy(demo_openlrm)\\n447:            demo = demo_openlrm\\n473:from openlrm.runners import REGISTRY_RUNNERS\\n478:    parser = argparse.ArgumentParser(description='OpenLRM launcher')\\n555:from openlrm.utils.registry import Registry\\n587:from openlrm.utils.profiler import DummyProfiler\\n588:from openlrm.runners import REGISTRY_RUNNERS\\n608:        from openlrm.models import ModelLRM\\n656:            from openlrm.utils.scheduler import CosineWarmupScheduler\\n668:        from openlrm.datasets import MixerDataset\\n701:            pin_memory=cfg.dataset.pin_mem,\\n710:            pin_memory=cfg.dataset.pin_mem,\\n717:        from openlrm.losses import PixelLoss, LPIPSLoss, TVLoss\\n887:                profile_memory=True,\\n1016:from openlrm.utils.logging import configure_logger\\n1017:from openlrm.utils.compile import configure_dynamo\\n1018:from openlrm.runners.abstract import Runner\\n1365:from openlrm.runners.abstract import Runner\\n1436:from openlrm.datasets.cam_utils import build_camera_principle, build_camera_standard, surrounding_views_linspace, create_intrinsics\\n1437:from openlrm.utils.logging import configure_logger\\n1438:from openlrm.runners import REGISTRY_RUNNERS\\n1439:from openlrm.utils.video import images_to_video\\n1440:from openlrm.utils.hf_hub import wrap_model_hub\\n1532:        from openlrm.models import model_dict\\n1761:            Mean-reduced TV loss with element-level scaling.\\n1958:    Full model of the basic single-view large reconstruction model.\\n3117:        from xformers.ops import memory_efficient_attention, unbind\\n3177:        x = memory_efficient_attention(q, k, v, attn_bias=attn_bias)\\n3659:def add_residual(x, brange, residual, residual_scale_factor, scaling_vector=None):\\n3660:    if scaling_vector is None:\\n3666:            x, brange, residual.to(dtype=x.dtype), scaling=scaling_vector, alpha=residual_scale_factor\\n3702:    scaling_vector=None,\\n3717:        outputs.append(add_residual(x, brange, residual, residual_scale_factor, scaling_vector).view_as(x))\\n3745:                scaling_vector=self.ls1.gamma if isinstance(self.ls1, LayerScale) else None,\\n3751:                scaling_vector=self.ls2.gamma if isinstance(self.ls1, LayerScale) else None,\\n4775:        # to save memory, we get augmented depth logit inplace\\n6081:        # rendered value scale is 0-1, comment out original mipnerf scaling\\n6552:from .cam_utils import build_camera_standard, build_camera_principle, camera_normalization_objaverse\\n6555:__all__ = ['ObjaverseDataset']\\n6558:class ObjaverseDataset(BaseDataset):\\n6620:            poses = camera_normalization_objaverse(self.normed_dist_to_center, poses)\\n6699:        if name == \\\"objaverse\\\":\\n6700:            from .objaverse import ObjaverseDataset\\n6701:            dataset_cls = ObjaverseDataset\\n6702:        # elif name == 'mvimgnet':\\n\", \"stderr\": \"\", \"exit_code\": 0, \"output_clipped\": false}}"
+      }
+    ],
+    "response_format": {
+      "type": "json_schema",
+      "json_schema": {
+        "name": "node_step",
+        "strict": true,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "content": {
+              "type": "string"
+            },
+            "actions": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "type": "string",
+                        "enum": [
+                          "read_dag"
+                        ]
+                      },
+                      "arguments": {
+                        "type": "object",
+                        "properties": {
+                          "node_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "item_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool",
+                      "arguments"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "type": "string",
+                        "enum": [
+                          "mend"
+                        ]
+                      },
+                      "arguments": {
+                        "type": "object",
+                        "properties": {
+                          "item_id": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "supported",
+                              "uncertain",
+                              "withdrawn"
+                            ]
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "evidence_refs": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "replacement_id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "item_id",
+                          "state",
+                          "reason",
+                          "evidence_refs"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool",
+                      "arguments"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "type": "string",
+                        "enum": [
+                          "spawn"
+                        ]
+                      },
+                      "arguments": {
+                        "type": "object",
+                        "properties": {
+                          "nodes": {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "assigned_scope": {
+                                  "type": "string"
+                                },
+                                "sources": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "assigned_scope",
+                                "sources"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "nodes"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool",
+                      "arguments"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "type": "string",
+                        "enum": [
+                          "yield"
+                        ]
+                      },
+                      "arguments": {
+                        "type": "object",
+                        "properties": {},
+                        "required": [],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool",
+                      "arguments"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "type": "string",
+                        "enum": [
+                          "execute_bash"
+                        ]
+                      },
+                      "arguments": {
+                        "properties": {
+                          "command": {
+                            "description": "The bash command to execute. Can be empty to view additional logs when previous exit code is `-1`. Can be `ctrl+c` to interrupt the currently running process.",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "command"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "tool",
+                      "arguments"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "type": "string",
+                        "enum": [
+                          "str_replace_editor"
+                        ]
+                      },
+                      "arguments": {
+                        "properties": {
+                          "command": {
+                            "description": "The commands to run. Allowed options are: `view`, `create`, `str_replace`, `insert`, `undo_edit`.",
+                            "enum": [
+                              "view",
+                              "create",
+                              "str_replace",
+                              "insert",
+                              "undo_edit"
+                            ],
+                            "type": "string"
+                          },
+                          "file_text": {
+                            "description": "Required parameter of `create` command, with the content of the file to be created.",
+                            "type": "string"
+                          },
+                          "insert_line": {
+                            "description": "Required parameter of `insert` command. The `new_str` will be inserted AFTER the line `insert_line` of `path`.",
+                            "type": "integer"
+                          },
+                          "new_str": {
+                            "description": "Optional parameter of `str_replace` command containing the new string (if not given, no string will be added). Required parameter of `insert` command containing the string to insert.",
+                            "type": "string"
+                          },
+                          "old_str": {
+                            "description": "Required parameter of `str_replace` command containing the string in `path` to replace.",
+                            "type": "string"
+                          },
+                          "path": {
+                            "description": "Absolute path to file or directory, e.g. `/repo/file.py` or `/repo`.",
+                            "type": "string"
+                          },
+                          "view_range": {
+                            "description": "Optional parameter of `view` command when `path` points to a file. If none is given, the full file is shown. If provided, the file will be shown in the indicated line number range, e.g. [11, 12] will show lines 11 and 12. Indexing at 1 to start. Setting `[start_line, -1]` shows all lines from `start_line` to the end of the file.",
+                            "items": {
+                              "type": "integer"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "command",
+                          "path"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "tool",
+                      "arguments"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "check_subgoal": {
+              "type": "object",
+              "properties": {
+                "complete": {
+                  "type": "boolean"
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "complete",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "content",
+            "actions",
+            "check_subgoal"
+          ],
+          "additionalProperties": false
+        }
+      }
+    }
+  },
+  "response": {
+    "id": "021797515894779265c448ee6909a398288d07ae906a66b5083ce",
+    "created": 1797515897,
+    "model": "DeepSeek-V4.1-Flash",
+    "object": "chat.completion",
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "index": 0,
+        "message": {
+          "content": "{\"content\": \"The context is a large OpenLRM repository dump. Key ranges: README/model card (lines 1-200), demo/launcher (270-500), runners/training (550-900), inference runner (1365-1550), model definition (1958+), attention/memory (3117-3177), datasets (6552-6702). Let me check for Instant3D mentions and the dataset/mixer sections.\", \"actions\": [{\"tool\": \"execute_bash\", \"arguments\": {\"command\": \"cd /testbed/input && grep -n -i -E 'instant3d|mixer|mvimgnet|hybrid|overfit|generaliz|fidelity|complex scene|larger scene' context.txt | head -60\"}}], \"check_subgoal\": {\"complete\": false, \"reason\": \"Need to confirm Instant3D presence and dataset/mixer ranges before delegating.\"}}",
+          "role": "assistant",
+          "provider_specific_fields": {
+            "refusal": null
+          }
+        },
+        "provider_specific_fields": {}
+      }
+    ],
+    "usage": {
+      "completion_tokens": 199,
+      "prompt_tokens": 9256,
+      "total_tokens": 9455,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens_details": {
+        "cached_tokens": 6144
+      }
+    },
+    "service_tier": "default"
+  },
+  "elapsed_seconds": 3.0940000000045984
+}

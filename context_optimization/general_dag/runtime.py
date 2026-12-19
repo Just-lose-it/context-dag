@@ -55,6 +55,13 @@ WORKER_PROMPT = WORKER_PROMPT.replace(
     'omit id from each child. Read the actual IDs from spawn results or read_dag.')
 FINALIZER_PROMPT += ' New node IDs are assigned automatically; submit only assigned_scope and sources for each child.'
 
+HISTORY_REFERENCE_NOTE = (' Expanded trajectories retain the selected node\'s own recorded interactions. '
+                          'Other node trajectories previously retrieved inside a read_dag result are '
+                          'represented by trajectory_refs (node IDs), rather than nested full histories. '
+                          'Use read_dag with those node_ids to inspect their recorded interactions when needed.')
+WORKER_PROMPT += HISTORY_REFERENCE_NOTE
+FINALIZER_PROMPT += HISTORY_REFERENCE_NOTE
+
 
 def node_id_for_index(index):
     """Zero-based, deterministic labels: A..Z, AA..AZ, BA..."""
@@ -66,6 +73,37 @@ def node_id_for_index(index):
         number, remainder = divmod(number - 1, 26)
         label = chr(65 + remainder) + label
     return label
+
+
+def trajectory_with_node_refs(trajectory):
+    """Produce a read view without recursively embedding previous node histories.
+
+    Raw archives are never mutated. Only tool messages belonging to actual
+    read_dag calls are rewritten; environment observations and ordinary text
+    remain byte-for-byte unchanged. Summaries, metadata, observation IDs and
+    errors returned by the historical call are retained.
+    """
+    view = deepcopy(trajectory)
+    call_names = {}
+    for message in view:
+        if message.get('role') == 'assistant':
+            for call in message.get('tool_calls') or []:
+                call_names[call['id']] = call.get('function', {}).get('name')
+        if message.get('role') != 'tool' or call_names.get(message.get('tool_call_id')) != 'read_dag':
+            continue
+        try:
+            payload = json.loads(message.get('content') or '')
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        result = payload.get('result', payload)
+        if not isinstance(result, dict) or not isinstance(result.get('trajectories'), dict):
+            continue
+        nested = result.pop('trajectories')
+        result['trajectory_refs'] = list(nested)
+        message['content'] = json.dumps(payload)
+    return view
 
 
 def build(env_tools, execute):
@@ -189,7 +227,7 @@ def build(env_tools, execute):
             result = {'nodes': deepcopy([n for n in nodes.values() if selected is None or n['id'] in selected]),
                       'summaries': [deepcopy(available_archives[i]['memory']) for i in ids]}
             if args.get('verbose') or selected is not None:
-                result['trajectories'] = {i: deepcopy(available_archives[i]['trajectory']) for i in ids}
+                result['trajectories'] = {i: trajectory_with_node_refs(available_archives[i]['trajectory']) for i in ids}
             return result
         def spawn_nodes(children, valid_sources, stage):
             if not isinstance(children, list) or not children or len(nodes) + len(children) > max_nodes:

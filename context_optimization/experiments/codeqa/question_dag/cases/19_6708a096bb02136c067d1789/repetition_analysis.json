@@ -1,0 +1,23 @@
+{
+  "definition": "Same node, same environment tool, identical arguments; only executed actions counted. Cross-node overlap is excluded.",
+  "environment_calls_by_node": {
+    "A": 3,
+    "B": 3,
+    "C": 5,
+    "D": 3,
+    "E": 3
+  },
+  "repeated_groups": [],
+  "exact_duplicate_executions": 0,
+  "largest_same_call_count": 1,
+  "turn_limited_nodes": [],
+  "node_answers": {
+    "B": "Constants: CHUNK_SIZE = 1024 * 1024 * 4 (= 4194304 bytes), N_BACKUPS = 2. SlaveStates defines: get_capacities(exclude_pi_names) -> returns [(state.pi_name, state.capacity) for state in self.states if state.pi_name not in exclude_pi_names], i.e. a list of (pi_name, capacity) tuples in the insertion order of self.states (NOT sorted by capacity), excluding the named PIs. set_capacity(pi_name, capacity) -> state.capacity = capacity (absolute set; prints 'not found' if absent). reduce_capacity(pi_name, size) -> state.capacity -= size (relative decrement; prints 'not found' if absent). Also get_capacity(pi_name) returns the single capacity or None, and get_pi_names() returns [state.pi_name for state in self.states]. Exact code quoted from context offsets ~73629-76200 and Constants at ~30196.",
+    "C": "The call chain and allocation logic are established: MCThread.process_data → ftp_stor → Scheduler.allocate_chunks. The algorithm computes n_chunks from size//chunk_size, then for each of n_backups copies queries get_capacities(exclude_pi_names=allocated), computes empty chunks = capacity//chunk_size, sorts descending, adds the top PI to exclude_pi_names, and greedily fills n_chunks. Constants are CHUNK_SIZE=4MB and N_BACKUPS=2. The numeric distribution depends on runtime capacities and the exclude_pi_names/allocated distinction, which needs verification.",
+    "E": "In Scheduler.allocate_chunks, `allocated` and `exclude_pi_names` are both initialized empty before the copy loop. `exclude_pi_names` is populated once per copy at line 27 with the single highest-capacity PI of that copy's candidate list (`exclude_pi_names.add(n_empty_chunks[0][0])`), accumulating across copies; it is the 'reserve the best PI for the next copy' set. `allocated` is populated at the end of each copy's allocation loop at line 69848 with every PI that actually received chunks (`allocated.add(pi_name)`), accumulating all PIs used so far. The primary get_capacities call (line 10) uses `exclude_pi_names=allocated`, excluding all previously-used PIs so each copy is drawn from unused PIs. The fallback call (line 15), taken only when total_empty_chunks < n_chunks, uses `exclude_pi_names=exclude_pi_names`, which is strictly more permissive (exclude_pi_names is a subset of allocated), re-including previously-used PIs except the reserved top PIs. Thus in the normal path copies use disjoint PI sets; in the fallback path PIs from earlier copies become eligible again. Exact lines quoted from context offsets ~67166-69848.",
+    "D": "Using the exact Scheduler.allocate_chunks and SlaveStates.get_capacities code, simulated with capacities pi1=800, pi2=700, pi3=500, chunk_size=100, n_backups=2, size=900 (9 chunks), insertion order pi1,pi2,pi3:\n\nCopy 0 (i=0): get_capacities(exclude_pi_names=allocated=set()) returns [('pi1',800),('pi2',700),('pi3',500)]; n_empty=[pi1:8, pi2:7, pi3:5]; sorted descending stays [pi1:8, pi2:7, pi3:5]; exclude_pi_names.add('pi1') -> {'pi1'}; greedy fill: pi_list=[('pi1',8),('pi2',1)] (pi1 takes 8 chunks, pi2 takes 1). After: pi1=0, pi2=600, pi3=500; allocated={pi1,pi2}.\n\nCopy 1 (i=1): get_capacities(exclude_pi_names=allocated={pi1,pi2}) returns only [('pi3',500)] -> total_empty=5 < n_chunks=9, so fallback get_capacities(exclude_pi_names=exclude_pi_names={'pi1'}) returns [('pi2',600),('pi3',500)]; n_empty=[pi2:6, pi3:5]; sorted descending [pi2:6, pi3:5]; exclude_pi_names.add('pi2') -> {'pi1','pi2'}; greedy fill: pi_list=[('pi2',6),('pi3',3)] (pi2 takes 6 chunks, pi3 takes 3). After: pi2=0, pi3=200.\n\nResult: Copy 1 = pi1(800), pi2(100); Copy 2 = pi2(600), pi3(300). This matches choice 3 exactly.\n\nEvidence: exact code at context offsets ~65601 (Scheduler.allocate_chunks) and ~73629 (SlaveStates.get_capacities), plus the step-by-step simulation output (D:2:call_026_0).\n\nUncertainty: the code's CHUNK_SIZE constant is 4MB (4194304), not 100 bytes; the simulation follows the question's premise of 100-byte chunks as instructed. The distribution matches choice 3."
+  },
+  "finalizer_state_edit_attempts": 0,
+  "finalizer_state_edits": 0,
+  "worker_state_edits": 0
+}
