@@ -11,3 +11,5 @@
 - 用户已授权撤销旧提交并按职责重组后重新commit；本轮未请求推送。先前已推送的历史采用revert保留，不强制改写远程分支。
 
 - 当前提问交接50题在 `experiments/codeqa/question_dag/`：39/50；原始记录按题无损压缩并有逐文件哈希。08/10复用、39一次接口重试、22预算失败均显式保留。用户已明确授权删除本对话的其他中间尝试，辩论目录及其代码、来源证据依赖除外；清理依据见 `_local/question_handoff/cleanup_manifest.json`。
+
+- 2026-12-21：ordinary_loop已替换为当前single loop + REPL，代码与提示词来自27/50实验；结果在experiments/codeqa/ordinary_loop/，历史common_loop 30/50保留。原始文件迁移4528份且逐文件哈希核验，50题离线回放完全一致；新运行使用独立runs目录。

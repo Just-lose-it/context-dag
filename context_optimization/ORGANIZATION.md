@@ -112,3 +112,9 @@ SWE-Gym：datasets/swe_gym/environment.py提供Docker环境和官方测试评分
 `general_dag_mend/`已替换为最终提问交接版：没有子目标声明与逐轮检查；问题交接、并行拆分、精简证据观察、普通节点mend、只读finalizer及每节点RLM REPL。算法和提示词与39/50实验字节一致。运行适配与结果在`experiments/codeqa/question_dag/`，保留全部50题、39首次接口失败与授权重试、08/10复用来源。旧general_dag和旧18题mend实验属于历史对照。
 
 本次用户明确要求永久清理本对话中除最终实验外的中间尝试；只在`_local/question_handoff`中按清单清理，辩论目录及其公共代码和来源证据依赖不动。最终实验原件在迁入实验目录并校验无损压缩哈希后清理；冻结原始内容中的旧路径不改写。其他对话的内容和原有未提交RLM修改不在本次提交范围。
+
+## 2026-12-21 Ordinary loop替换与结果迁入
+
+ordinary_loop当前为single loop + REPL完整单段上下文实现；CodeQA当前50题27/50（54%），结果和可执行适配在experiments/codeqa/ordinary_loop/。三批共454次模型调用，4,111,337 tokens。原common_loop 30/50不改写，旧ordinary_loop源码归档至_local/archive/ordinary_loop_before_repl_20261221/。
+
+本地选定三批与results50_current已经实际移动；原始文件4528份保持字节和历史路径不变，记录见original_files.json。维护源码只调整导入、路径、运行脚本拆分及移除未执行DAG分支；50题完整离线回放核对请求、工具调用及答案一致。迁移没有模型调用。

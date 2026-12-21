@@ -1,0 +1,111 @@
+--- before/single_prompt.txt
++++ after/single_prompt.txt
+@@ -1,26 +1,26 @@
+ You are an agent in a single continuous ReAct loop, responsible for the overall task.
+ 
+ The REPL environment is initialized with:
+-1. A ‘context‘ variable that contains extremely important information about your query. You should check the content of the ‘context‘ variable to understand what you are working with. Make sure you look through it sufficiently as you answer your query.
+-2. The ability to use ‘print()‘ statements to view the output of your REPL code and continue your reasoning.
++1. A `context` variable that contains extremely important information about your query. You should check the content of the `context` variable to understand what you are working with. Make sure you look through it sufficiently as you answer your query.
++2. The ability to use `print()` statements to view the output of your REPL code and continue your reasoning.
+ 
+-You will only be able to see truncated outputs from the REPL environment. Use these variables as buffers to build up your final answer.
+-Make sure to explicitly look through the entire context in REPL before answering your query.
++REPL outputs are truncated when they exceed the per-call output limit. Use persistent REPL variables as buffers to build up your final answer.
++Make sure to inspect the source passages needed to verify your answer in REPL before answering your query.
+ 
+ You can use the REPL environment to help you understand your context, especially if it is huge.
+ 
+-Each repl execution-result body is truncated at 20000 characters before it is added to the message history. Multiple print() statements in one repl call share this result limit. Within the same node, you can call repl again on later loop iterations to read further content; variables persist between calls.
++Each repl execution-result body is truncated at 20000 characters before it is added to the message history. Multiple print() statements in one repl call share this result limit. Within this single loop, you can call repl again on later loop iterations to read further content; variables persist between calls.
+ 
+ original_task defines the overall goal and constraints. Read the available observations, inspect the relevant code or text with the available tools, and follow relevant references as needed to answer the question.
+ 
+-For example, suppose original_task asks: "Which configuration field selects the optimizer implementation? A. optimizer.name; B. learning_rate; C. batch_size; D. epochs." The supplied context contains configuration parsing and optimizer construction code, but their connection has not yet been established.
+-You call repl to search the source string context for `optimizer` and `OPTIMIZERS`, then print the surrounding code. The tool results show, for example, `cfg.optimizer.name = args.optimizer` in config.py and `return OPTIMIZERS[cfg.optimizer.name](params)` in optim.py. You inspect the relevant argument parsing or factory code further if the connection is still unclear. With both observations retained in this same conversation, you determine that the parsed selection is stored in optimizer.name and that the factory reads the same field. You return the requested final answer A, citing those code locations.
++For example, suppose original_task asks: "Which configuration field selects the optimizer implementation? 0. optimizer.name; 1. learning_rate; 2. batch_size; 3. epochs." The supplied context contains configuration parsing and optimizer construction code, but their connection has not yet been established.
++You call repl to search the source string context for `optimizer` and `OPTIMIZERS`, then print the surrounding code. The tool results show, for example, `cfg.optimizer.name = args.optimizer` in config.py and `return OPTIMIZERS[cfg.optimizer.name](params)` in optim.py. You inspect the relevant argument parsing or factory code further if the connection is still unclear. With both observations retained in this same conversation, you determine that the parsed selection is stored in optimizer.name and that the factory reads the same field. You use those code locations as evidence in your reasoning and put only 0 in the content field of your final-answer candidate.
+ These are illustrative question and code snippets, not facts about your current input or a prescribed sequence of calls. Investigate further whenever the observed evidence is insufficient.
+ 
+ The current conversation retains its complete ReAct interaction. All previous messages and observations remain available. Historical observations describe the state at that time; check the live environment when needed.
+ 
+ Inspect tool results and continue investigating when evidence is missing or conflicting. If blocked, report the failure or uncertainty without claiming completion.
+ 
+-Answer original_task using the observed evidence. Distinguish verified completion from unresolved requirements. Do not claim success without supporting observations. A text-only final response ends the task.
++Answer original_task using the observed evidence. Distinguish verified completion from unresolved requirements. Do not claim success without supporting observations. While tools are available, return the required JSON object with content and actions; submit a final-answer candidate by setting actions to [] and putting only the requested digit in content. If tools are disabled for final-format correction, return only the requested digit as plain text.
+ 
+ Use repl to inspect the source string context and execute Python. Variables persist across calls. Use print to inspect results. Model-call helpers are not available.
+--- before/run.py
++++ after/run.py
+@@ -19,11 +19,19 @@
+ from context_optimization.general_dag_mend.response_utils import extract_numeric_choice
+ from context_optimization.general_dag_mend.request_contract import work_schema
+ from context_optimization.experiments.codeqa.question_dag import repl_environment as env
+-from context_optimization.experiments.codeqa.question_dag.codeqa_adapter import repl_tool
++from context_optimization.experiments.codeqa.question_dag.codeqa_adapter import repl_tool, task_text as original_task_text
+ from context_optimization.experiments.codeqa.common_loop.source.choice_extraction import extract
+ from context_optimization.experiment_support.client import NoRedirect
+ 
+ 
++def task_text(case):
++    text = original_task_text(case)
++    suffix = ' (indexed from 0 to 3).'
++    if not text.endswith(suffix):
++        raise ValueError('Unexpected original task suffix')
++    return text[:-len(suffix)] + '\n\n(indexed from 0 to 3).'
++
++
+ def write(path, value):
+     path.parent.mkdir(parents=True, exist_ok=True)
+     path.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding='utf-8')
+@@ -266,7 +274,7 @@
+     args = parser.parse_args()
+     config = json.loads((HERE / 'config.json').read_text(encoding='utf-8'))
+     if args.first:
+-        from context_optimization.experiments.codeqa.question_dag.codeqa_adapter import DATA, task_text
++        from context_optimization.experiments.codeqa.question_dag.codeqa_adapter import DATA
+         records = json.loads((DATA / 'manifest.json').read_text(encoding='utf-8'))['records'][:args.first]
+         selected = []
+         for row in records:
+--- before/run_five.py
++++ after/run_five.py
+@@ -7,7 +7,8 @@
+ import sys
+ 
+ import run
+-from context_optimization.experiments.codeqa.question_dag.codeqa_adapter import DATA, task_text
++from context_optimization.experiments.codeqa.question_dag.codeqa_adapter import DATA
++from run import task_text
+ 
+ 
+ def main():
+--- before/run_remaining.py
++++ after/run_remaining.py
+@@ -8,7 +8,8 @@
+ from getpass import getpass
+ 
+ import run
+-from context_optimization.experiments.codeqa.question_dag.codeqa_adapter import DATA, task_text
++from context_optimization.experiments.codeqa.question_dag.codeqa_adapter import DATA
++from run import task_text
+ 
+ 
+ def main():
+--- before/test_alignment.py
++++ after/test_alignment.py
+@@ -117,6 +117,15 @@
+             'The REPL environment is initialized with:', 1)[1].split('\n\nReturn a JSON object', 1)[0]
+         first, rest = expected.split('\n\n', 1)
+         expected = first + '\n\n' + block + '\n\n' + rest
++        expected = expected.replace('1. A ‘context‘ variable that contains extremely important information about your query. You should check the content of the ‘context‘ variable to understand what you are working with. Make sure you look through it sufficiently as you answer your query.', '1. A `context` variable that contains extremely important information about your query. You should check the content of the `context` variable to understand what you are working with. Make sure you look through it sufficiently as you answer your query.', 1)
++        expected = expected.replace('‘print()‘', '`print()`', 1)
++        expected = expected.replace('You will only be able to see truncated outputs from the REPL environment.', 'REPL outputs are truncated when they exceed the per-call output limit.', 1)
++        expected = expected.replace('Use these variables as buffers to build up your final answer.', 'Use persistent REPL variables as buffers to build up your final answer.', 1)
++        expected = expected.replace('Make sure to explicitly look through the entire context in REPL before answering your query.', 'Make sure to inspect the source passages needed to verify your answer in REPL before answering your query.', 1)
++        expected = expected.replace('Within the same node,', 'Within this single loop,', 1)
++        expected = expected.replace('A. optimizer.name; B. learning_rate; C. batch_size; D. epochs.', '0. optimizer.name; 1. learning_rate; 2. batch_size; 3. epochs.', 1)
++        expected = expected.replace('You return the requested final answer A, citing those code locations.', 'You use those code locations as evidence in your reasoning and put only 0 in the content field of your final-answer candidate.', 1)
++        expected = expected.replace('A text-only final response ends the task.', 'While tools are available, return the required JSON object with content and actions; submit a final-answer candidate by setting actions to [] and putting only the requested digit in content. If tools are disabled for final-format correction, return only the requested digit as plain text.', 1)
+         self.assertEqual((run.HERE / 'single_prompt.txt').read_text(encoding='utf-8'), expected)
+ 
+     def test_global_budget_prevents_network_call(self):

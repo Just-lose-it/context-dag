@@ -6,7 +6,8 @@
 | --- | --- | --- | --- |
 | 提问交接DAG（当前） | **39/50（78%）** | [配置与说明](question_dag/README.md) | [50题总表](question_dag/index.html) |
 | General DAG | **37/50（74%）**，定向重跑选择汇总；替换前33/50 | [config.json](general_dag/config.json) | [50题总表](general_dag/index.html) |
-| Common loop | **30/50（60%）** | [config.json](common_loop/config.json) | [50题总表](common_loop/index.html) |
+| Ordinary loop + REPL（当前） | **27/50（54%）** | [配置与记录](ordinary_loop/README.md) | [50题总表](ordinary_loop/index.html) |
+| Common loop（历史） | **30/50（60%）** | [config.json](common_loop/config.json) | [50题总表](common_loop/index.html) |
 | RLM | **37/50（74%）** | [config.json](rlm/config.json) | [50题总表](rlm/index.html) |
 
 使用DeepSeek-V4.1-Flash，关闭思考，temperature=0，单次输出上限3072 tokens。预算、提示词、恢复和控制器细节见各自目录；实际每题源码以原始记录的快照为准。
