@@ -72,6 +72,10 @@ SWE-Gym：datasets/swe_gym/environment.py提供Docker环境和官方测试评分
 
 冻结日志中的旧路径、code_reference和哈希保留原含义，不批量改写。code_reference指向维护源码，不足以证明历史等价。回放旧程序需在隔离副本恢复旧布局，不能把归档脚本当当前入口运行。
 
+## LLMCompiler原版与50题（2026-12-21）
+
+`llmcompiler/upstream/`逐字保存官方固定提交的57文件，许可证、论文和哈希来源单独记录。`experiments/codeqa/llmcompiler/`保存维护中的数据集适配与每题最后一次选定轨迹（50个case，各一个records.zip），25/50。原始请求/响应/源码快照字节保留，22预算失败和39限流未答不择优回填；其他轮次只留本地_local。维护入口仅解耦导入和路径，原作者核心不改动。
+
 ## 以后怎么保存
 
 1. 当前算法源码只维护一份，Git区分日常改良；长期并存的对照按机制命名，不堆runtime_vN_final.py。

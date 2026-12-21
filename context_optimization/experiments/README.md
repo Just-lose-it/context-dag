@@ -1,5 +1,7 @@
 # 实验结果与轨迹
 
+[LLMCompiler](codeqa/llmcompiler/README.md)：同组50题25/50（50%），每题仅选最后一次实际运行；22预算耗尽、39 HTTP 429未答均保留。选定轨迹已返回24,256,297 tokens，原版代码独立保存在[llmcompiler](../llmcompiler/README.md)。
+
 当前[Ordinary loop + REPL](codeqa/ordinary_loop/README.md)：完整50题27/50（54%），454次模型调用，4,111,337 tokens。原common_loop 60%记录保留为历史对照。
 
 当前[Voting@3](codeqa/voting/README.md)：同组50题31/50（62%），每题3条独立single-loop轨迹并行，共150条，6,390,755 tokens。temperature=1.0、top_p=0.9；固定第一条的同温度Single@1为28/50（56%）。三批原始记录、完整配置、源码快照及核验均保存于该方法目录。

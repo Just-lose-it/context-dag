@@ -37,6 +37,10 @@ Voting@3／@5使用temperature=1.0、top_p=0.9；@5复用@3的150条候选，再
 
 提问交接DAG实验复用用户指定的08、10；39接口中断获准额外重试一次，原失败保留。22用尽100次模型调用，未产生有效答案，也计入50题。模型为DeepSeek-V4.1-Flash，关闭思考，三题并行、每题最多四个节点并行。RLM沿用既有记录，架构及预算不同。
 
+## LLMCompiler对照
+
+[原版固定提交](llmcompiler/README.md)未修改，CodeQA多REPL适配及同组50题结果为[25/50（50%）](experiments/codeqa/llmcompiler/README.md)，22预算耗尽、39限流未答均计入分母。每题仅收录最后实际运行，历史试跑留在本地。当前公共REPL限量打印提醒用于后续运行，既有DAG、loop、RLM成绩仍对应各自冻结提示词，未重新运行。
+
 ## 目录
 
 - [general_dag_mend](general_dag_mend/README.md)：当前提问交接、并行调度、证据修订和原始提示词。
