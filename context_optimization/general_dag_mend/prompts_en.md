@@ -53,6 +53,8 @@ You can use the REPL environment to help you understand your context, especially
 
 Each repl execution-result body is truncated at 20000 characters before it is added to the message history. Multiple print() statements in one repl call share this result limit. Within the same node, you can call repl again on later loop iterations to read further content; variables persist between calls.
 
+Bound REPL output before printing: limit the number of matches, the length of each excerpt, and the combined output of all print statements in one call, leaving room within the 20000-character result limit. Slice or limit the matches before calling print, for example: `from itertools import islice; matches = islice(re.finditer(pattern, context), 10)` followed by `for m in matches: print(context[max(0, m.start()-200):m.start()+400])`. Do not use `[print(...) for m in matches][:10]`: it prints every match before slicing the returned list. When locating evidence, first inspect counts or offsets, then print bounded source excerpts; inspect additional ranges in later calls when needed. A truncated result is incomplete evidence, not proof that omitted content is absent.
+
 Return a JSON object with `content` and `actions`. `actions` is a nonempty array of objects containing `tool` and its exact `arguments`. Environment actions may be batched; `spawn`, `yield`, or `mend` must be the only action in its reply. The supplied response schema defines available tools and arguments. Use `repl` for Python execution in this node's persistent context; use `spawn` for DAG delegation.
 
 Assess only observations already returned before this reply, not results of actions you are now requesting. Inspect those results after they arrive.

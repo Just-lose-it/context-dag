@@ -10,6 +10,7 @@
 | Voting@3（当前loop独立采样3次） | **31/50（62%）** | [配置与核验](voting/README.md) | [50题总表](voting/index.html) |
 | Voting@5（复用前三次，再补两次） | **31/50（62%）**，07号一次超时按用户要求重跑替换 | [完整设置与替换说明](voting/REPORT5.md) | [50题总表](voting/index5.html) |
 | Common loop（历史） | **30/50（60%）** | [config.json](common_loop/config.json) | [50题总表](common_loop/index.html) |
+| LLMCompiler（CodeQA／多REPL适配） | **25/50（50%）**，22预算耗尽、39限流未答 | [设置与原版边界](llmcompiler/README.md) | [50题总表](llmcompiler/index.html) |
 | RLM | **37/50（74%）** | [config.json](rlm/config.json) | [50题总表](rlm/index.html) |
 
 使用DeepSeek-V4.1-Flash，关闭思考，单次输出上限3072 tokens。Voting@3使用temperature=1.0、top_p=0.9，每题3条独立轨迹；其固定sample_01同温度单次参照为28/50（56%）。其他表列方法沿用temperature=0。预算、提示词、恢复和控制器细节见各自目录；实际每题源码以原始记录的快照为准。
