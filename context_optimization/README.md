@@ -23,23 +23,20 @@
 
 ## CodeQA结果
 
-| 方法 | 结果 | 输入 tokens | 输出 tokens | 总 tokens | 说明 |
-|---|---:|---:|---:|---:|---|
-| 当前提问交接DAG | **39/50（78%）** | 32,511,474 | 661,676 | **33,173,150** | [设置、逐题对照与完整记录](experiments/codeqa/question_dag/README.md) |
-| RLM | **37/50（74%）** | 46,968,883 | 611,377 | **47,580,260** | [既有50题结果](experiments/codeqa/rlm/README.md) |
-| 当前 Single loop + REPL | **27/50（54%）** | 4,064,957 | 46,380 | **4,111,337** | [本次50题结果与逐题token](experiments/codeqa/ordinary_loop/README.md) |
-| 原General DAG | **37/50（74%）** | 11,446,439 | 265,568 | **11,712,007** | [历史选择汇总](experiments/codeqa/general_dag/README.md)，包含定向成功重跑 |
-| Common loop（历史） | **30/50（60%）** | 5,477,646 | 128,016 | **5,605,662** | [原50题结果](experiments/codeqa/common_loop/README.md) |
+| 方法 | 结果 | 说明 |
+|---|---:|---|
+| 当前提问交接DAG | **39/50（78%）** | [设置、逐题对照与完整记录](experiments/codeqa/question_dag/README.md) |
+| RLM | **37/50（74%）** | [既有50题结果](experiments/codeqa/rlm/README.md) |
+| 原General DAG | **37/50（74%）** | [历史选择汇总](experiments/codeqa/general_dag/README.md)，包含定向成功重跑 |
+| Common loop | **30/50（60%）** | [既有50题结果](experiments/codeqa/common_loop/README.md) |
 
-表中token为各方法选定50条逻辑轨迹的接口报告用量，不等同于新增费用；各方法预算和架构不同。
-
-提问交接DAG实验复用用户指定的08、10；39接口中断获准额外重试一次，原失败保留。22用尽100次模型调用，未产生有效答案，也计入50题。模型为DeepSeek-V4.1-Flash，关闭思考，三题并行、每题最多四个节点并行。RLM沿用既有记录，架构及预算不同。
+当前实验复用用户指定的08、10；39接口中断获准额外重试一次，原失败保留。22用尽100次模型调用，未产生有效答案，也计入50题。模型为DeepSeek-V4.1-Flash，关闭思考，三题并行、每题最多四个节点并行。RLM沿用既有记录，架构及预算不同。
 
 ## 目录
 
 - [general_dag_mend](general_dag_mend/README.md)：当前提问交接、并行调度、证据修订和原始提示词。
 - [general_dag](general_dag/README.md)：原子目标版实现与历史实验对照。
-- [ordinary_loop](ordinary_loop/README.md)：当前single loop + REPL，50题27/50（54%）。
+- [ordinary_loop](ordinary_loop)：普通工具循环对照。
 - [experiments](experiments/README.md)：按数据集和方法保存设置、运行、原始证据和评分。
 - [datasets](datasets)：数据准备、工具环境及独立评分。
 - [experiment_support](experiment_support)：公共模型接口等支持。
