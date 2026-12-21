@@ -1,0 +1,12 @@
+{
+  "code": "print(context[:2000])",
+  "stdout": "# mypy: allow-untyped-defs\n\"\"\"Functionality for Python <-> C++ frontend inter-op.\"\"\"\n\nfrom torch import nn\n\n\nclass OrderedDictWrapper:\n    \"\"\"A wrapper around a C++ OrderedDict.\n\n    It dynamically evaluates the OrderedDict getter on a bound C++ module, such\n    that new changes on the C++ side are picked up. Otherwise accessing e.g.\n    ``cpp_module._parameters`` just once would get a frozen copy of the parameters\n    at the time of access. ``torch.nn.Module`` accesses ``_parameters`` et al. via ``self.__dict__``\n    so using properties does not work.\n    \"\"\"\n\n    def __init__(self, cpp_module, attr):\n        self.cpp_module = cpp_module\n        self.attr = attr\n\n    @property\n    def cpp_dict(self):\n        return getattr(self.cpp_module, self.attr)\n\n    # Magic methods cannot be assigned dynamically and bypass ``getattr``, so we\n    # must manually override them.\n\n    def items(self):\n        return self.cpp_dict.items()\n\n    def keys(self):\n        return self.cpp_dict.keys()\n\n    def values(self):\n        return self.cpp_dict.values()\n\n    def __iter__(self):\n        return self.cpp_dict.__iter__()\n\n    def __len__(self):\n        return self.cpp_dict.__len__()\n\n    def __contains__(self, key):\n        return self.cpp_dict.__contains__(key)\n\n    def __getitem__(self, key):\n        return self.cpp_dict.__getitem__(key)\n\n\nclass ModuleWrapper(nn.Module):\n    \"\"\"A subclass of ``torch.nn.Module`` that wraps a C++ frontend module and delegates all access.\"\"\"\n\n    def __init__(self, cpp_module):\n        # Assign before the super class constructor so ``self.training`` can be\n        # assigned to in the super class constructor.\n        self.cpp_module = cpp_module\n        super().__init__()\n        self._parameters = OrderedDictWrapper(cpp_module, \"_parameters\")  # type: ignore[assignment]\n        self._buffers: OrderedDictWrapper = OrderedDictWrapper(cpp_module, \"_buffers\")  # type: ignore[assignment]\n        self._modules: OrderedDictWrapper = OrderedDictWrapper(cpp_m\n",
+  "stderr": "",
+  "execution_time": 0.0001233669991052011,
+  "variable_names": [
+    "context",
+    "context_0",
+    "f"
+  ],
+  "llm_calls": []
+}

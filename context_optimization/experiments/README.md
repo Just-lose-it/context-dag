@@ -2,6 +2,8 @@
 
 当前[Ordinary loop + REPL](codeqa/ordinary_loop/README.md)：完整50题27/50（54%），454次模型调用，4,111,337 tokens。原common_loop 60%记录保留为历史对照。
 
+当前[Voting@3](codeqa/voting/README.md)：同组50题31/50（62%），每题3条独立single-loop轨迹并行，共150条，6,390,755 tokens。temperature=1.0、top_p=0.9；固定第一条的同温度Single@1为28/50（56%）。三批原始记录、完整配置、源码快照及核验均保存于该方法目录。
+
 [统一结果入口](index.html) · [后续轨迹选择清单](trajectory_selection.json)
 
 实验方法、提示词、预算与结果按数据集和方法保存；数据准备和独立评分实现在 `../datasets/<dataset>/`，公共API客户端在 `../experiment_support/`。

@@ -1,0 +1,137 @@
+"""Voting@3 pilot: first three frozen CodeQA cases, three isolated processes per case."""
+import argparse
+from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
+from copy import deepcopy
+from datetime import datetime, timezone
+from getpass import getpass
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import time
+
+from context_optimization.experiments.codeqa.ordinary_loop import runner as base
+from context_optimization.experiments.codeqa.ordinary_loop.codeqa_adapter import DATA, task_text
+
+HERE = Path(__file__).resolve().parent
+USAGE_KEYS = ('prompt_tokens', 'completion_tokens', 'total_tokens')
+
+
+def aggregate(results):
+    """Count parsed choices only; deterministic ties use preassigned sample order."""
+    ordered = sorted(results, key=lambda row: row['sample_index'])
+    choices = [row.get('predicted') for row in ordered
+               if row.get('status') == 'concluded' and row.get('predicted') in ('A', 'B', 'C', 'D')]
+    counts = Counter(choices)
+    tied = [choice for choice, count in counts.items() if count == max(counts.values())] if counts else []
+    winner = next((choice for choice in choices if choice in tied), None)
+    return {'predicted': winner, 'counts': dict(counts), 'tie': len(tied) > 1,
+            'tied_choices': tied, 'valid_votes': len(choices), 'invalid_votes': len(ordered) - len(choices)}
+
+
+def worker(sample_index, config, key, output, context, task, case, dataset):
+    # Each process has its own module globals, client, budget, container and REPL.
+    result = base.run_case(deepcopy(config), key, Path(output), context, task,
+                          case=case, dataset=Path(dataset))
+    return {**result, 'sample_index': sample_index, 'worker_pid': os.getpid()}
+
+
+def select_cases(count=3):
+    manifest = json.loads((DATA / 'manifest.json').read_text(encoding='utf-8'))
+    selected = []
+    for row in manifest['records'][:count]:
+        case = row['case']
+        public = DATA / 'cases' / case / 'public'
+        digest = hashlib.sha256((public / 'context.txt').read_bytes()).hexdigest()
+        if digest != row['context_sha256']:
+            raise ValueError('Public input hash differs: ' + case)
+        if not (DATA / 'cases' / case / 'evaluator_only.json').is_file():
+            raise ValueError('Missing evaluator record: ' + case)
+        selected.append({'case': case, 'context_sha256': digest,
+                         'task_sha256': hashlib.sha256(task_text(case).encode()).hexdigest()})
+    if len(selected) != count:
+        raise ValueError('Unexpected frozen case count')
+    return selected
+
+
+def summarize(rows, planned=3):
+    return {'method': 'voting@3', 'completed': len(rows), 'planned': planned,
+            'correct': sum(row['correct'] for row in rows),
+            'accuracy': sum(row['correct'] for row in rows) / len(rows) if rows else None,
+            'ties': sum(row['tie'] for row in rows),
+            'failed_rollouts': sum(r['status'] != 'concluded' for row in rows for r in row['samples']),
+            'model_calls': sum(r['model_calls'] for row in rows for r in row['samples']),
+            'environment_calls': sum(r['environment_calls'] for row in rows for r in row['samples']),
+            'usage': {k: sum(r['usage'].get(k, 0) for row in rows for r in row['samples']) for k in USAGE_KEYS},
+            'cases': rows}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--first', type=int, choices=[3], required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--preflight', action='store_true')
+    mode.add_argument('--run', action='store_true')
+    parser.add_argument('--key-stdin', action='store_true')
+    parser.add_argument('--key-file', type=Path, help='Existing user-provided key file; contents are never logged')
+    args = parser.parse_args()
+    selected = select_cases(args.first)
+    config = json.loads((base.HERE / 'config.json').read_text(encoding='utf-8'))
+    config.update(temperature=1.0, top_p=0.9, arms=['single_loop'], formal_experiment_enabled=True)
+    config['voting'] = {'samples': 3, 'parallel_processes_per_case': 3,
+                        'case_order': 'frozen first three, sequential',
+                        'tie_break': 'earliest sample among maximum-count valid choices',
+                        'invalid_answer': 'abstain; all invalid is incorrect', 'network_retries': 0}
+    if args.preflight:
+        print(json.dumps({'passed': True, 'selection': selected, 'config': config}, ensure_ascii=True))
+        return
+    key = (getpass('API key (not saved): ').strip() if sys.stdin.isatty() else sys.stdin.readline().strip()) if args.key_stdin else (args.key_file.read_text(encoding='utf-8').strip() if args.key_file else os.environ.get('PARATERA_API_KEY', '').strip())
+    if not key:
+        raise ValueError('Set PARATERA_API_KEY or pass an existing --key-file; no requests made')
+    if config['base_url'] != 'https://llmapi.paratera.com/v1':
+        raise ValueError('Unexpected endpoint')
+    # Check Docker before any model requests.
+    import subprocess
+    subprocess.run(['docker', 'info', '--format', '{{.ServerVersion}}'], check=True, capture_output=True, timeout=20)
+    root = HERE / 'runs' / ('voting3_' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ'))
+    root.mkdir(parents=True, exist_ok=False)
+    code_files = [Path(__file__), Path(base.__file__), base.HERE / 'client.py', base.HERE / 'codeqa_adapter.py', base.HERE / 'config.json', base.CORE / 'runtime.py', base.CORE / 'worker_prompt.txt']
+    for source in code_files:
+        shutil.copy2(source, root / source.name)
+    base.write(root / 'protocol.json', {'method': 'voting@3', 'selection': selected, 'config': config,
+        'user_authorized': 'first three cases; three independent single loops per case in parallel; latest 27/50 implementation',
+        'source_hashes': {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in code_files}})
+    print('RUN_DIR ' + str(root), flush=True)
+    started = time.perf_counter()
+    rows = []
+    # Fresh processes for every case prevent state from surviving across tasks.
+    for row in selected:
+        case = row['case']
+        print('START ' + case, flush=True)
+        context = (DATA / 'cases' / case / 'public/context.txt').read_text(encoding='utf-8')
+        task = task_text(case)
+        with ProcessPoolExecutor(max_workers=3) as pool:
+            futures = [pool.submit(worker, index, config, key, str(root / case / ('sample_%02d' % index)),
+                                   context, task, case, str(DATA)) for index in (1, 2, 3)]
+            samples = [future.result() for future in futures]
+        voted = aggregate(samples)
+        # Only evaluate the chosen answer after aggregation; gold cannot break ties.
+        expected = json.loads((DATA / 'cases' / case / 'evaluator_only.json').read_text(encoding='utf-8'))['answer']
+        voted.update(case=case, expected=expected,
+                     correct=voted['predicted'] is not None and voted['predicted'] == expected, samples=samples)
+        rows.append(voted)
+        base.write(root / case / 'vote.json', voted)
+        summary = summarize(rows, args.first)
+        summary['elapsed_seconds'] = time.perf_counter() - started
+        base.write(root / 'summary.json', summary)
+        print(json.dumps({'completed': len(rows), 'case': case, 'counts': voted['counts'],
+                          'predicted': voted['predicted'], 'tie': voted['tie'],
+                          'correct': voted['correct'], 'total_tokens': summary['usage']['total_tokens']}), flush=True)
+    print('DONE ' + str(root), flush=True)
+
+
+if __name__ == '__main__':
+    main()

@@ -1,16 +1,17 @@
 # CodeQA 实验
 
-当前提问交接DAG与三种既有方法均有同一组50题的结果入口。General DAG当前纳入用户指定的4题成功重跑结果，另保留原30题完整实验。
+当前提问交接DAG、Voting@3与既有方法均有同一组50题的结果入口。General DAG当前纳入用户指定的4题成功重跑结果，另保留原30题完整实验。
 
 | 方法 | 当前汇总 | 设置 | 逐题记录 |
 | --- | --- | --- | --- |
 | 提问交接DAG（当前） | **39/50（78%）** | [配置与说明](question_dag/README.md) | [50题总表](question_dag/index.html) |
 | General DAG | **37/50（74%）**，定向重跑选择汇总；替换前33/50 | [config.json](general_dag/config.json) | [50题总表](general_dag/index.html) |
 | Ordinary loop + REPL（当前） | **27/50（54%）** | [配置与记录](ordinary_loop/README.md) | [50题总表](ordinary_loop/index.html) |
+| Voting@3（当前loop独立采样3次） | **31/50（62%）** | [配置与核验](voting/README.md) | [50题总表](voting/index.html) |
 | Common loop（历史） | **30/50（60%）** | [config.json](common_loop/config.json) | [50题总表](common_loop/index.html) |
 | RLM | **37/50（74%）** | [config.json](rlm/config.json) | [50题总表](rlm/index.html) |
 
-使用DeepSeek-V4.1-Flash，关闭思考，temperature=0，单次输出上限3072 tokens。预算、提示词、恢复和控制器细节见各自目录；实际每题源码以原始记录的快照为准。
+使用DeepSeek-V4.1-Flash，关闭思考，单次输出上限3072 tokens。Voting@3使用temperature=1.0、top_p=0.9，每题3条独立轨迹；其固定sample_01同温度单次参照为28/50（56%）。其他表列方法沿用temperature=0。预算、提示词、恢复和控制器细节见各自目录；实际每题源码以原始记录的快照为准。
 
 统一输入：[datasets/codeqa/final50](../../datasets/codeqa/final50/README.md)。General DAG分数沿用完整最终JSON选项提取，并已用common loop／RLM同一提取器复核，50题预测与37/50分数完全一致；接口格式分单列。General DAG采用错误题重跑后仅保留成功的用户选择，因此表格是现有记录汇总，不代表同一预注册协议下的独立50题配对试验，不能据此认定稳定性或机制优劣。
 
