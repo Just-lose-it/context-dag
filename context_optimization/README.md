@@ -26,10 +26,8 @@
 | 方法 | 结果 | 输入 tokens | 输出 tokens | 总 tokens | 说明 |
 |---|---:|---:|---:|---:|---|
 | 当前提问交接DAG | **39/50（78%）** | 32,511,474 | 661,676 | **33,173,150** | [设置、逐题对照与完整记录](experiments/codeqa/question_dag/README.md) |
-| RLM | **37/50（74%）** | 46,968,883 | 611,377 | **47,580,260** | [既有50题结果](experiments/codeqa/rlm/README.md) |
-| 当前 Single loop + REPL | **27/50（54%）** | 4,064,957 | 46,380 | **4,111,337** | [本次50题结果与逐题token](experiments/codeqa/ordinary_loop/README.md) |
-| 原General DAG | **37/50（74%）** | 11,446,439 | 265,568 | **11,712,007** | [历史选择汇总](experiments/codeqa/general_dag/README.md)，包含定向成功重跑 |
-| Common loop（历史） | **30/50（60%）** | 5,477,646 | 128,016 | **5,605,662** | [原50题结果](experiments/codeqa/common_loop/README.md) |
+| RLM | **37/50（74%）** | 46,968,883 | 611,377 | **47,580,260** | [50题结果](experiments/codeqa/rlm/README.md) |
+| Single loop + REPL | **27/50（54%）** | 4,064,957 | 46,380 | **4,111,337** | [本次50题结果与逐题token](experiments/codeqa/ordinary_loop/README.md) |
 
 表中token为各方法选定50条逻辑轨迹的接口报告用量，不等同于新增费用；各方法预算和架构不同。
 
