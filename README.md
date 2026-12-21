@@ -2,7 +2,7 @@
 
 A small Python framework for the **context DAG + global datastore** view of multi-agent workflows. It provides two paths: a fixed DAG executor for artifact routing experiments, and a dynamic context DAG that follows the *general DAG discussion* slides.
 
-This repository implements the execution substrate, not an LLM agent, scheduler, or benchmark result. Node functions can call any model or tool themselves.
+The core package implements an execution substrate: node functions can call any model or tool themselves. Model-driven controllers and recorded benchmark experiments are maintained separately under [context_optimization](context_optimization/README.md).
 
 ## Quick start
 
@@ -73,7 +73,17 @@ The [research direction note](docs/research_direction.md) records the results an
 
 A [multi-level MuSiQue diagnostic](benchmarks/musique/README.md#multi-level-spawn-diagnostic-protocol) exercises child-to-grandchild spawning on frozen four-hop items. The nested policy improved joint exact match on six branch-proxy items but used far more tokens; a trace audit found no newly retrieved gold paragraph relative to flat DAG. On six chain-proxy items it spawned seven times with no joint-correct answer. No general dynamic-DAG gain is established.
 
-The [CodeQA experiments](context_optimization/experiments/codeqa/README.md) contain the 50-question General DAG, common loop, and RLM settings, results, per-question records, and rerun-selection notes.
+The [CodeQA experiments](context_optimization/experiments/codeqa/README.md) record the same 50-task sample, including prompts, configurations, raw trajectories, token usage and verification:
+
+| Recorded method | Correct |
+| --- | ---: |
+| Current question-handoff DAG | 39/50 (78%) |
+| RLM | 37/50 (74%) |
+| Voting@3 | 31/50 (62%) |
+| Voting@5 | 31/50 (62%) |
+| Single loop + REPL | 27/50 (54%) |
+
+[Voting@5](context_optimization/experiments/codeqa/voting/REPORT5.md) reuses all 150 Voting@3 trajectories and adds two samples per task, using temperature 1.0 and top_p 0.9. One timed-out trajectory was retried once and replaced at the user's request; the original failure is preserved. Without that replacement, Voting@5 scores 30/50. The five selected trajectories use 9,907,037 tokens; total reported usage including the superseded timeout is 9,922,265. These are descriptive development-set results with different method budgets and settings, not a controlled causal comparison.
 
 ## License
 
