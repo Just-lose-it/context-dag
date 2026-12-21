@@ -4,6 +4,8 @@
 
 当前[Voting@3](codeqa/voting/README.md)：同组50题31/50（62%），每题3条独立single-loop轨迹并行，共150条，6,390,755 tokens。temperature=1.0、top_p=0.9；固定第一条的同温度Single@1为28/50（56%）。三批原始记录、完整配置、源码快照及核验均保存于该方法目录。
 
+[Voting@5补样](codeqa/voting/REPORT5.md)：复用上述150条、再补100条，最终31/50（62%）；第07题一次超时按用户明确要求重跑替换，原始失败保留。不采用替换时30/50（60%）。实际新增3,531,510 tokens，含原超时；[逐题页面](codeqa/voting/index5.html)和核验均已保存。
+
 [统一结果入口](index.html) · [后续轨迹选择清单](trajectory_selection.json)
 
 实验方法、提示词、预算与结果按数据集和方法保存；数据准备和独立评分实现在 `../datasets/<dataset>/`，公共API客户端在 `../experiment_support/`。

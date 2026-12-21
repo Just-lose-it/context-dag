@@ -8,6 +8,7 @@
 | General DAG | **37/50（74%）**，定向重跑选择汇总；替换前33/50 | [config.json](general_dag/config.json) | [50题总表](general_dag/index.html) |
 | Ordinary loop + REPL（当前） | **27/50（54%）** | [配置与记录](ordinary_loop/README.md) | [50题总表](ordinary_loop/index.html) |
 | Voting@3（当前loop独立采样3次） | **31/50（62%）** | [配置与核验](voting/README.md) | [50题总表](voting/index.html) |
+| Voting@5（复用前三次，再补两次） | **31/50（62%）**，07号一次超时按用户要求重跑替换 | [完整设置与替换说明](voting/REPORT5.md) | [50题总表](voting/index5.html) |
 | Common loop（历史） | **30/50（60%）** | [config.json](common_loop/config.json) | [50题总表](common_loop/index.html) |
 | RLM | **37/50（74%）** | [config.json](rlm/config.json) | [50题总表](rlm/index.html) |
 
