@@ -1,0 +1,50 @@
+--- before/run.py
++++ after/run.py
+@@ -112,11 +112,18 @@
+     return complete
+ 
+ 
+-def single(task, complete, execute, limit, history=None):
++def single(task, complete, execute, limit, history=None, *, context_metadata=None):
+     tools = [repl_tool()]
+     allowed = {'repl'}
+     messages = [{'role': 'system', 'content': (HERE / 'single_prompt.txt').read_text(encoding='utf-8')},
+                 {'role': 'user', 'content': task}]
++    if context_metadata is not None:
++        metadata_text = (
++            f"Your context is a {context_metadata['context_type']} with "
++            f"{context_metadata['context_total_length']} total characters, and is broken up "
++            f"into chunks of char lengths: {context_metadata['context_lengths']}."
++        )
++        messages.insert(1, {'role': 'user', 'content': metadata_text})
+     if history is not None:
+         history.extend(messages)
+         messages = history
+@@ -213,7 +220,8 @@
+         write(out / 'environment.json', sandbox.start())
+         complete = guarded_complete(model)
+         if arm == 'single_loop':
+-            result['answer'], trace = single(task, complete, execute, config['max_model_calls'], trace)
++            result['answer'], trace = single(task, complete, execute, config['max_model_calls'], trace,
++                context_metadata={'context_type': 'str', 'context_total_length': len(context), 'context_lengths': [len(context)]})
+         else:
+             result['answer'] = runtime.build([repl_tool()], execute).run(task, complete, trace=trace,
+                 context_metadata={'context_type': 'str', 'context_total_length': len(context), 'context_lengths': [len(context)]},
+--- before/single_prompt.txt
++++ after/single_prompt.txt
+@@ -1,4 +1,15 @@
+ You are an agent in a single continuous ReAct loop, responsible for the overall task.
++
++The REPL environment is initialized with:
++1. A ‘context‘ variable that contains extremely important information about your query. You should check the content of the ‘context‘ variable to understand what you are working with. Make sure you look through it sufficiently as you answer your query.
++2. The ability to use ‘print()‘ statements to view the output of your REPL code and continue your reasoning.
++
++You will only be able to see truncated outputs from the REPL environment. Use these variables as buffers to build up your final answer.
++Make sure to explicitly look through the entire context in REPL before answering your query.
++
++You can use the REPL environment to help you understand your context, especially if it is huge.
++
++Each repl execution-result body is truncated at 20000 characters before it is added to the message history. Multiple print() statements in one repl call share this result limit. Within the same node, you can call repl again on later loop iterations to read further content; variables persist between calls.
+ 
+ original_task defines the overall goal and constraints. Read the available observations, inspect the relevant code or text with the available tools, and follow relevant references as needed to answer the question.
+ 

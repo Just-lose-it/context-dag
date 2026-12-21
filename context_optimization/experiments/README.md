@@ -1,5 +1,7 @@
 # 实验结果与轨迹
 
+当前[Ordinary loop + REPL](codeqa/ordinary_loop/README.md)：完整50题27/50（54%），454次模型调用，4,111,337 tokens。原common_loop 60%记录保留为历史对照。
+
 [统一结果入口](index.html) · [后续轨迹选择清单](trajectory_selection.json)
 
 实验方法、提示词、预算与结果按数据集和方法保存；数据准备和独立评分实现在 `../datasets/<dataset>/`，公共API客户端在 `../experiment_support/`。
