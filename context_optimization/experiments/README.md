@@ -1,5 +1,7 @@
 # 实验结果与轨迹
 
+[WebShop连续30题](webshop/README.md)：五方法同组30题、ReAct每题5次，共270条物理轨迹。DAG平均84.17分、21/30满分；Compiler 80.56分、21/30；ReAct 67.50分、15/30；Voting 55.56分、13/30；修正后RLM 57.78分、14/30；ReAct Voting@5为75.83分、17/30。统一按第01—30题展示，每题包含全部方法、实际提示词、轨迹、配置和原始记录，不按来源批次拆分。
+
 [LLMCompiler](codeqa/llmcompiler/README.md)：同组50题25/50（50%），每题仅选最后一次实际运行；22预算耗尽、39 HTTP 429未答均保留。选定轨迹已返回24,256,297 tokens，原版代码独立保存在[llmcompiler](../llmcompiler/README.md)。
 
 当前[Ordinary loop + REPL](codeqa/ordinary_loop/README.md)：完整50题27/50（54%），454次模型调用，4,111,337 tokens。原common_loop 60%记录保留为历史对照。
@@ -57,3 +59,5 @@
 新运行使用独立的 `runs/<name>/`（默认忽略）；选定结果经原始字节、配置、提示词和评分核对后再纳入上述方法目录。
 
 2026-12-17新增的 `general_dag_mend` 独立于原 `general_dag`，保存当前提示词的17道原错题及04对照题，不替换既有50题成绩。17题修复5题、2题流程失败；18题合计6题正确。只重放finalizer的诊断仍留在本地，39号原失败尝试仅作恢复依据。
+
+运行说明：[CodeQA](codeqa/HOW_TO_RUN.md) · [WebShop](webshop/HOW_TO_RUN.md)。

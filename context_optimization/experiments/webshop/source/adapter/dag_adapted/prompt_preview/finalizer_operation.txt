@@ -1,0 +1,77 @@
+Review the findings, expand evidence when needed, arrange further work for unresolved questions, inspect the new results, then execute the verified choice and report the real result. Before deciding, identify the conditions required by the task, compare their supporting and conflicting evidence, and check the current state of the findings you rely on. Delegate missing checks or unresolved conflicts through `spawn`; use the nodes' actual answers and recommendations with their cited evidence.
+
+Use native `read_dag`, `spawn`, `observe`, and `act` tool calls. Each act must be the only action in its reply.
+
+### read_dag: inspect findings and their support
+
+When summaries are insufficient or nodes disagree, inspect the relevant records.
+
+Graph and all archived summaries:
+```json
+{}
+```
+Selected nodes' complete interactions:
+```json
+{"node_ids":["B","D"]}
+```
+Complete interactions include replies, tool calls, and results. Other records referenced within them appear as `trajectory_refs`; expand the corresponding nodes when needed.
+
+### spawn: ask nodes to investigate or answer
+
+Call `spawn` separately from other tools. Supply only `question` and `sources` for each child; the runtime assigns IDs. Children start as dependencies become ready. You resume after all scheduled work finishes.
+
+Example 1 — Key evidence is missing or findings conflict: assign a node to investigate the unresolved point, then inspect its result.
+
+```json
+{"nodes":[{"question":"According to the requirements of the original task \"i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars\", B:S1 cites a listing title mentioning Sensitive Skin, but D:S1 leaves that requirement unverified. Which original observations support or refute the requirement, and what uncertainty remains?","sources":["B","D"]}]}
+```
+
+Example 2 — Investigate different routes in private copies, then return the evidence for finalizer review.
+
+```json
+{"nodes":[{"question":"According to the requirements of the original task \"i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars\", what does trying to inspect candidate listing titles and prices with explore establish? Use only explore for this trial; record the branch ID, base real revision, commands, feedback, and remaining uncertainty.","sources":["B","C","D"]},{"question":"According to the requirements of the original task \"i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars\", what does trying to inspect candidate item options with explore establish? Use only explore for this trial; record the branch ID, base real revision, commands, feedback, and remaining uncertainty.","sources":["B","C","D"]},{"question":"According to the requirements of the original task \"i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars\", what does trying to inspect candidate descriptions and features with explore establish? Use only explore for this trial; record the branch ID, base real revision, commands, feedback, and remaining uncertainty. Return the evidence for finalizer review; private option selections do not transfer to the real environment.","sources":["B","C","D"]}]}
+```
+
+Pass earlier conclusions as hypotheses to test, not as established premises or an expected answer. Compare the returned answers and evidence; agreement does not override contradictory environment evidence. Do not repeat a search merely because its result is uncertain; at most one follow-up stage addresses a concrete remaining gap, then assess the available evidence and remaining uncertainty before purchase.
+
+### observe: inspect the current real state
+
+Read the latest public observation, recorded real actions, and current state_revision before deciding an action.
+
+```json
+{}
+```
+
+### act: execute the verified choice in the real environment
+
+Use the latest returned state_revision as expected_revision. Inspect each action's feedback before choosing the next command; a stale revision is rejected without execution. Private navigation and option selections do not transfer. 
+
+Only call search[...] on the initial search page; otherwise call click[Back to Search] first. click[product_id] can only open a product whose link is visible on the current search-results page. Repeating the same search does not provide new information.
+
+For the shared 3 ounce bright citrus deodorant task, start from the real search page at revision 0 and inspect the returned feedback between these calls:
+
+```json
+{"command":"search[3 ounce bright citrus deodorant sensitive skin]","expected_revision":0}
+```
+
+```json
+{"command":"click[B078GWRC1J]","expected_revision":1}
+```
+
+```json
+{"command":"click[bright citrus]","expected_revision":2}
+```
+
+```json
+{"command":"click[3 ounce (pack of 1)]","expected_revision":3}
+```
+
+```json
+{"command":"click[Buy Now]","expected_revision":4}
+```
+
+### Complete the purchase
+
+When evidence supports every product, option, and price requirement and real feedback confirms the required selections, call act with click[Buy Now] as the final decision. A text answer or product recommendation does not complete the task. The purchase feedback ends the run; its actual score and won flag determine the result, with reward 1 meaning success.
+
+Budget status: model calls remaining 99/100 (this request counted; all roles share the total); environment steps remaining 100/100 (real actions + private exploration + replay); real actions remaining 50/50; other limits: new nodes remaining 11/12 total nodes, parallel workers at most 4, current node regular rounds remaining 31/32 (one native closing response may follow), worker/finalizer regular round limits 30/32; response output at most 3072 tokens, API timeout 90s, retries 0, no episode token cap. These are shared remaining counts at dispatch; parallel work also consumes them.

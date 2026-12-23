@@ -16,7 +16,10 @@ import time
 from context_optimization.experiments.codeqa.ordinary_loop import runner as base
 from context_optimization.experiments.codeqa.ordinary_loop.codeqa_adapter import DATA, task_text
 
+from .loop.runtime import run as frozen_single
+
 HERE = Path(__file__).resolve().parent
+LOOP = HERE / 'loop'
 USAGE_KEYS = ('prompt_tokens', 'completion_tokens', 'total_tokens')
 
 
@@ -34,6 +37,7 @@ def aggregate(results):
 
 def worker(sample_index, config, key, output, context, task, case, dataset):
     # Each process has its own module globals, client, budget, container and REPL.
+    base.CORE, base.single = LOOP, frozen_single
     result = base.run_case(deepcopy(config), key, Path(output), context, task,
                           case=case, dataset=Path(dataset))
     return {**result, 'sample_index': sample_index, 'worker_pid': os.getpid()}
@@ -79,8 +83,17 @@ def comparison_sources():
             source = Path(filename).resolve()
             if source.is_relative_to(base.ROOT.resolve()):
                 result[str(source)] = hashlib.sha256(source.read_bytes()).hexdigest()
-    result[str(base.CORE / 'worker_prompt.txt')] = hashlib.sha256((base.CORE / 'worker_prompt.txt').read_bytes()).hexdigest()
+    result[str(LOOP / 'worker_prompt.txt')] = hashlib.sha256((LOOP / 'worker_prompt.txt').read_bytes()).hexdigest()
     return result
+
+
+def reference_digest(source):
+    """Verify original bytes after reversing only recorded import/path relocation."""
+    data = source.read_bytes()
+    if source.resolve() == Path(base.__file__).resolve():
+        for original, relocated in [('from context_optimization.ordinary_loop.runtime import', 'from .loop.runtime import'), ('from context_optimization.ordinary_loop.request_contract import', 'from .loop.request_contract import'), ("CORE = ROOT / 'context_optimization/ordinary_loop'", "CORE = HERE / 'loop'")]:
+            data = data.replace(relocated.encode(), original.encode())
+    return hashlib.sha256(data).hexdigest()
 
 
 def check_sources(expected):
@@ -117,9 +130,9 @@ def main():
         if current != previous:
             raise ValueError('Comparison-affecting configuration differs from previous ten cases')
         paths = [Path(base.__file__), base.HERE / 'client.py', base.HERE / 'codeqa_adapter.py',
-                 base.HERE / 'config.json', base.CORE / 'runtime.py', base.CORE / 'worker_prompt.txt']
+                 base.HERE / 'config.json', LOOP / 'runtime.py', LOOP / 'worker_prompt.txt']
         for source in paths:
-            if hashlib.sha256(source.read_bytes()).hexdigest() != reference['source_hashes'][source.name]:
+            if reference_digest(source) != reference['source_hashes'][source.name]:
                 raise ValueError('Comparison-affecting source differs from previous ten cases: ' + str(source))
     frozen_sources = comparison_sources()
     if args.preflight:
@@ -135,7 +148,7 @@ def main():
     subprocess.run(['docker', 'info', '--format', '{{.ServerVersion}}'], check=True, capture_output=True, timeout=20)
     root = HERE / 'runs' / ('voting3_' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ'))
     root.mkdir(parents=True, exist_ok=False)
-    code_files = [Path(__file__), Path(base.__file__), base.HERE / 'client.py', base.HERE / 'codeqa_adapter.py', base.HERE / 'config.json', base.CORE / 'runtime.py', base.CORE / 'worker_prompt.txt']
+    code_files = [Path(__file__), Path(base.__file__), base.HERE / 'client.py', base.HERE / 'codeqa_adapter.py', base.HERE / 'config.json', LOOP / 'runtime.py', LOOP / 'worker_prompt.txt']
     snapshot_names = {source: ('voting_runner.py' if source == Path(__file__) else source.name) for source in code_files}
     for source in code_files:
         shutil.copy2(source, root / snapshot_names[source])

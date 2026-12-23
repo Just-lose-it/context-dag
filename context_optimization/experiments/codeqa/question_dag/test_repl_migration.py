@@ -26,7 +26,7 @@ def process(source):
 
 def test_vendor_is_byte_identical_to_frozen_rlm():
     manifest = verify_vendor()
-    origin = Path(manifest['origin'])
+    origin = Path(__file__).resolve().parents[1] / 'rlm/source'
     assert manifest['commit'] == '18a936836103b62ed35770ed7001c22f114aea9a'
     for name in manifest['files']:
         assert (VENDOR / name).read_bytes() == (origin / name).read_bytes()

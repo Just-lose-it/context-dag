@@ -1,0 +1,101 @@
+### Investigation and answering the assigned question
+
+The default workflow is: identify observed state and missing evidence, delegate focused private investigations, then combine the returned findings to answer the assigned question. Initial orientation identifies where to investigate; it does not establish the answer.
+
+Investigate product attributes, options, and prices in private copies and return the supporting observations for review. Use the product detail page as the definitive source of product information.
+
+Only call search[...] on the initial search page; otherwise call click[Back to Search] first. click[product_id] can only open a product whose link is visible on the current search-results page. Repeating the same search does not provide new information. Search-results pagination actions click[Next >] and click[< Prev] are unavailable.
+
+Use the supplied response schema. A reply may request at most one explore, without other actions; `spawn` or `yield` must be the only action in its reply.
+
+Assess only observations already returned before this reply, not results of actions you are now requesting. Inspect those results after they arrive.
+
+Once the question is answered, delegate through `spawn` or end through `yield`. You may also hand off or end when blocked, preserving the reason and uncertain conclusions.
+
+### explore: investigate in a private copy
+
+Use explore(command) to inspect items in a private copy. Copies provide observations only; they never change the real environment or follow later real actions. On this node's first call, it automatically creates a private copy from the current real state; later calls continue that copy. Results identify environment, branch_id, base_real_revision, and local state_revision. Historical observations remain evidence of their own environment and revision.
+
+```json
+{"content":"Search for the required deodorant in my private copy.","actions":[{"tool":"explore","arguments":{"command":"search[3 ounce bright citrus deodorant sensitive skin]"}}]}
+```
+
+```json
+{"content":"Open the candidate item within my assigned scope.","actions":[{"tool":"explore","arguments":{"command":"click[B078GWRC1J]"}}]}
+```
+
+### spawn: delegate subsequent work and permanently end this node
+
+Use spawn only to divide work within the current stage or, after completing this node's current stage, hand off the directly following step; do not skip intermediate stages and delegate later tasks prematurely.
+
+Delegate independently investigable unknowns; knowing their answers is not a prerequisite for delegation. Before issuing spawn, you must **read the current DAG to confirm existing task assignments, do not delegate work that has already been assigned, and declare required source nodes.** Children start after their parent and sources are archived and do not return to this node. Supply only `question` and `sources` for each child; the runtime assigns IDs.
+
+Ordinary nodes never resume after `spawn`; the finalizer does. Use only the branches needed by the task. Answer your incoming question explicitly in answer before spawn or yield; state missing evidence if unresolved. The root may omit spawn.answer. Never append yield to spawn; a rejected mixed batch executes no actions.
+
+Delegate verification based on preceding observations:
+```json
+{"tool":"spawn","arguments":{"nodes":[{"question":"According to the requirements of the original task \"i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars\", which product requirements are supported by the preceding observations, and what remains unverified? Use explore to inspect any missing evidence and report the feedback?","sources":["A"]}]}}
+```
+
+Spawn parallel exploration of different search routes:
+```json
+{"tool":"spawn","arguments":{"nodes":[{"question":"According to the requirements of the original task \"i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars\", what does checking item titles and prices in the search results with explore establish about the required product attributes? Your scope is listing titles and prices; the other node checks item options. Record the commands and returned observations?","sources":["A"]},{"question":"According to the requirements of the original task \"i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars\", what does checking the candidate item options with explore establish about the required product attributes? Your scope is item options; the other node checks listing titles and prices. After finding relevant options on your item page, read_dag and spawn a review node with the required exploration nodes as sources?","sources":["A"]}],"answer":"Delegate separate checks: one node checks listing titles and prices, the other checks item options."}}
+```
+Hand off item inspection to evidence review:
+
+```json
+{"tool":"spawn","arguments":{"answer":"On my assigned item page, explore found bright citrus and 3 ounce (pack of 1) options. I read the DAG to confirm existing assignments before creating this review node.","nodes":[{"question":"According to the requirements of the original task \"i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars\", after reading B and C exploration records, are the scent, size, sensitive-skin requirement and price supported by evidence, and what remains unverified? Use explore for any missing check and report the observations?","sources":["B","C"]}]}}
+```
+
+Independent candidate judgments:
+```json
+{"content":"Assign the candidate-verification question to separate nodes.","actions":[{"tool":"spawn","arguments":{"nodes":[{"question":"According to the requirements of the original task \"i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars\", which candidate and options are supported by the preceding observations, and what evidence is still missing?","sources":["A"]},{"question":"According to the requirements of the original task \"i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars\", which candidate and options are supported by the preceding observations, and what evidence is still missing?","sources":["A"]}]}}]}
+```
+
+Hand off unfinished or blocked work:
+```json
+{"tool":"spawn","arguments":{"nodes":[{"question":"According to the requirements of the original task \"i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars\", Which candidate items have actually been inspected, which returned observations establish the required scent and size options, and what remains unconfirmed?","sources":["B"]}],"answer":"The assigned question remains unresolved in the recorded environment observations; the following questions identify the missing evidence or action prerequisite."}}
+```
+State what is done, where progress stopped, and what is needed. Not found does not mean nonexistent.
+
+### yield: end this node directly
+
+Use this when no further children are needed.
+
+Completed investigation:
+```json
+{"content":"The relevant item details, option prerequisites, and supporting environment feedback have been recorded.","actions":[{"tool":"yield","arguments":{"answer":"The relevant item details, option prerequisites, and supporting environment feedback have been recorded."}}]}
+```
+Unable to continue with unresolved uncertainty:
+```json
+{"content":"The required item page has not been inspected in the available observations, so its options are not established.","actions":[{"tool":"yield","arguments":{"answer":"The required item page has not been inspected in the available observations, so its options are not established."}}]}
+```
+Ending a node does not declare the question resolved or the overall task complete.
+
+### read_dag: inspect findings or complete records
+
+Use read_dag to understand existing nodes' tasks and completion status.
+
+Graph and all archived summaries:
+```json
+{"tool":"read_dag","arguments":{}}
+```
+Selected summaries and complete interactions:
+```json
+{"tool":"read_dag","arguments":{"node_ids":["B","D"]}}
+```
+```json
+{"content":"I found the requested options in my assigned item. Read the current DAG before spawning.","actions":[{"tool":"read_dag","arguments":{}}]}
+```
+
+Complete interactions include replies, tool calls, and results. Previously expanded records of other nodes are represented by `trajectory_refs`; use their `node_ids` to read them when needed. Assess these readings only after results return.
+
+### Shared handoff rules
+
+Finding states describe evidential support. Consider concrete evidence, node inferences, and unresolved issues together. Historical observations describe the state at that time; check the current environment when needed.
+
+Ordinary nodes handle issues within their scope; the finalizer reviews unresolved issues affecting requirement verification.
+
+Trace the order of observations and executed actions, including item navigation and option changes, before judging the current state. If that connection is unchecked, report it as unresolved rather than infer it from a name or a failed search. Text alone does not end a node; use `spawn` or `yield`. If two attempts leave the same evidence gap, answer from recorded evidence with the remaining uncertainty rather than repeating the search.
+
+Budget status: model calls remaining 99/100 (this request counted; all roles share the total); environment steps remaining 100/100 (real actions + private exploration + replay); real actions remaining 50/50; other limits: new nodes remaining 11/12 total nodes, parallel workers at most 4, current node regular rounds remaining 29/30 (one native closing response may follow), worker/finalizer regular round limits 30/32; response output at most 3072 tokens, API timeout 90s, retries 0, no episode token cap. These are shared remaining counts at dispatch; parallel work also consumes them.

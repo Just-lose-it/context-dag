@@ -122,3 +122,15 @@ SWE-Gym：datasets/swe_gym/environment.py提供Docker环境和官方测试评分
 ordinary_loop当前为single loop + REPL完整单段上下文实现；CodeQA当前50题27/50（54%），结果和可执行适配在experiments/codeqa/ordinary_loop/。三批共454次模型调用，4,111,337 tokens。原common_loop 30/50不改写，旧ordinary_loop源码归档至_local/archive/ordinary_loop_before_repl_20261221/。
 
 本地选定三批与results50_current已经实际移动；原始文件4528份保持字节和历史路径不变，记录见original_files.json。维护源码只调整导入、路径、运行脚本拆分及移除未执行DAG分支；50题完整离线回放核对请求、工具调用及答案一致。迁移没有模型调用。
+
+## 2026-12-23 WebShop连续30题
+
+`experiments/webshop/`统一保存同组30题五方法比较与ReAct Voting@5，共270条物理轨迹；按题号而非来源批次组织，每题一个`records.zip`保留全部实际提示词、响应、轨迹、配置和源码。`selection.json`保留实际来源，不追写旧输入；修正后RLM整题单次completion的30条记录替代旧RLM适配成绩。数据选取和大型本地数据引用在`datasets/webshop/`。`verify.py`离线核验完整原始文件哈希、模型调用、得分和轨迹投票，已有CodeQA成绩不变，旧轮次仍保留在`_local/`。
+
+2026-12-23运行入口迁移：WebShop维护代码在experiments/webshop/adapted及dag_adapted，原环境在datasets/webshop/environment.py；统一输出到experiments/webshop/runs。CodeQA RLM维护入口在experiments/codeqa/rlm/adapter/run.py，复用原脚本、冻结task/system及原生64次调用保护；旧源码和原始成绩不变。
+
+## 2026-12-23 外层General DAG直接替换
+
+按用户明确要求，`general_dag/`直接采用`experiments/webshop/dag_adapted/core/`的8个原文件，逐字一致，无mend、set_subgoal、check_subgoal。原目录完整归档且逐文件核验，路径见`general_dag/promotion.json`；保留原legacy_runtime供旧调用使用。`general_dag_mend`和两个实验的执行源码、提示词及成绩不改。根README集中说明当前流程、CodeQA/WebShop两组结果和准确目录，CodeQA旧成绩不冒称本次外层版本复测。
+
+2026-12-23运行入口复核：在不含_local旧代码和.dependencies缓存的副本及全新Python环境验证。CodeQA Ordinary loop与Voting各使用其原实验逐字保留的loop和提示词，避免外层提示词后续更新影响复现；Voting仍校验原源码，验证时只逆转已记录的导入/路径迁移。测试移除本机绝对路径，旧DAG测试入口归档；SWE-Gym独立指向自身原有固定源码，避免外层WebShop核心替换改变旧实验。原始轨迹与成绩不改。

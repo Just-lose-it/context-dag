@@ -52,9 +52,9 @@ def main():
     config = deepcopy(previous['config'])
     # Execution parameters stay exactly as used in Voting@3; the protocol stores the new aggregation separately.
     paths = [Path(runner.base.__file__), runner.base.HERE / 'client.py', runner.base.HERE / 'codeqa_adapter.py',
-             runner.base.HERE / 'config.json', runner.base.CORE / 'runtime.py', runner.base.CORE / 'worker_prompt.txt']
+             runner.base.HERE / 'config.json', runner.LOOP / 'runtime.py', runner.LOOP / 'worker_prompt.txt']
     for source in paths:
-        if hashlib.sha256(source.read_bytes()).hexdigest() != previous['source_hashes'][source.name]:
+        if runner.reference_digest(source) != previous['source_hashes'][source.name]:
             raise ValueError('Single-loop implementation changed: ' + str(source))
     frozen = runner.comparison_sources()
     frozen[str(reference_path)] = hashlib.sha256(reference_path.read_bytes()).hexdigest()
