@@ -100,3 +100,5 @@ D:/a/python.exe -m context_optimization.experiments.codeqa.ordinary_loop.runner 
 ```
 
 新运行必须显式调用runner并提供凭证，输出到独立runs目录；本次迁移未运行模型。
+
+运行入口直接使用本目录`loop/`中原实验代码与提示词，避免外层loop后续提示词更新影响复现。只调整导入和源码快照路径，见[entry_migration.json](entry_migration.json)。

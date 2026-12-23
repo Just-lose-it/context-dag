@@ -15,7 +15,7 @@ sys.path.insert(0, str(REPO / 'src'))
 from context_optimization.datasets.swe_gym.environment import (
     DATA, Docker, digest, env_tools, evaluate, read, write,
 )
-from context_optimization.general_dag import runtime as dag
+from .general_dag.source.e86061ff667a73c8.general_dag import runtime as dag
 from context_optimization.general_dag.legacy_runtime import function_tool
 
 COMMON = '''Implement and verify the original coding task from the original repository base commit.

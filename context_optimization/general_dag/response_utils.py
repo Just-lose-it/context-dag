@@ -2,6 +2,12 @@
 import json
 
 
+def extract_numeric_choice(text):
+    if isinstance(text, str) and text.strip() in ('0', '1', '2', '3'):
+        return text.strip()
+    return None
+
+
 def extract_final_json(text):
     if not isinstance(text, str):
         return None

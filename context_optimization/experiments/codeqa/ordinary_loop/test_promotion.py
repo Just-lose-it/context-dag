@@ -7,8 +7,8 @@ from pathlib import Path
 import re
 from types import SimpleNamespace
 from unittest.mock import patch
-from context_optimization.ordinary_loop import runtime
-from context_optimization.ordinary_loop.request_contract import guarded_complete
+from .loop import runtime
+from .loop.request_contract import guarded_complete
 from .client import Model
 from .codeqa_adapter import task_text
 HERE = Path(__file__).resolve().parent

@@ -67,3 +67,7 @@ python -m context_optimization.experiments.codeqa.voting.verify_extend context_o
 | 当前Single loop，temperature=0 | 27/50（54%） |
 
 Voting@5相对@3有4题由错变对、4题由对变错，整体准确率相同。前5题已参与调试；各方法预算、温度、工具协议不同，旧General DAG还含成功重跑选择。以上是固定开发集描述性比较，不单独归因协作机制或宣称显著性。
+
+## 维护入口
+
+运行命令见[HOW_TO_RUN](../HOW_TO_RUN.md#6-voting3和补至voting5)。`loop/`逐字复制本实验原始轨迹中的loop及提示词，避免外层loop后来新增的提示词触发原有一致性校验；只调整依赖定位，采样、独立轨迹、投票和校验机制保留。来源和逐文件哈希见[migration.json](migration.json)，原始记录不变。

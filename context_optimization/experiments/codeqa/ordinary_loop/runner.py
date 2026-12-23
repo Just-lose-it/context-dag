@@ -15,8 +15,8 @@ import time
 ROOT = Path(__file__).resolve().parents[4]
 sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
 
-from context_optimization.ordinary_loop.runtime import run as single, FINAL_FORMAT_CORRECTION
-from context_optimization.ordinary_loop.request_contract import guarded_complete
+from .loop.runtime import run as single, FINAL_FORMAT_CORRECTION
+from .loop.request_contract import guarded_complete
 from context_optimization.experiments.codeqa.question_dag import repl_environment as env
 from .client import Model, write
 from .codeqa_adapter import DATA, task_text
@@ -24,7 +24,7 @@ from .choice_extraction import extract
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
-CORE = ROOT / 'context_optimization/ordinary_loop'
+CORE = HERE / 'loop'
 
 def run_case(config, key, out, context, task, *, case, dataset=DATA):
     out.mkdir(parents=True, exist_ok=False)

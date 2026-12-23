@@ -19,6 +19,10 @@
 | [verification.json](verification.json) | 数据、分数和记录完整性校验 |
 | [artifact_hashes.json](artifact_hashes.json) | 文件SHA-256清单 |
 
-原始输入统一位于 [datasets/codeqa/final50](../../../datasets/codeqa/final50/README.md)，标准答案与public输入分离。源码快照用于核查实际组件；不是迁移后即可执行的启动脚本。原始模型请求、响应与执行日志按原字节保存。
+原始输入统一位于 [datasets/codeqa/final50](../../../datasets/codeqa/final50/README.md)，标准答案与public输入分离。源码快照用于核查实际组件；可直接运行的维护入口为[adapter/run.py](adapter/run.py)，使用同一组原始输入和冻结提示词。原始模型请求、响应与执行日志按原字节保存。
 
 模型：DeepSeek-V4.1-Flash，关闭思考，temperature=0，max_tokens=3072。tokens为逻辑轨迹用量，不等同于新增费用。
+
+实际子模型使用：**49/50题（98%）**，根模型209次、子模型540次（成功536次、失败4次）。仅第19题没有子模型调用。每题次数见 [submodel_calls.json](submodel_calls.json) 与 [结果总表](index.html)。
+
+[运行方法](../HOW_TO_RUN.md#7-rlm) · [迁移核验](adapter/verification.json)。原生RLM循环、64次模型调用保护和原始50题记录保留，新增运行写入runs/。

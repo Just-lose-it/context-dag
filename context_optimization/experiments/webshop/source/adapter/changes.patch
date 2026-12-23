@@ -1,0 +1,2350 @@
+--- before/adapted/action_protocol.py
++++ webshop/adapted/action_protocol.py
+@@ -4,11 +4,14 @@
+ import re
+ 
+ INSTRUCTION = (
+-    'Interact with a household to solve a task. Use exactly one tool call per reply. '
++    'WebShop is an interactive shopping task: search for products, inspect details, select options, and purchase a product according to the user\'s requirements. '
++    'The more fully the purchased product satisfies the user\'s requirements, the higher the score. '
++    'Use the product detail page as the definitive source of product information. '
++    'Use exactly one tool call per reply. '
+     'Use act(command) for one environment command, or think(thought) for reasoning '
+     'without changing the environment. Put reasoning in think, not in act.command. '
+     'Do not output a plan or ordinary text instead of a tool call. '
+-    'Only the environment won signal determines success. Here are two examples.'
++    'Only a completed purchase with environment reward 1 determines success. Here is the shared example.'
+ )
+ 
+ TOOLS = [
+@@ -16,7 +19,7 @@
+      'parameters': {'type': 'object', 'properties': {argument: {'type': 'string'}},
+                     'required': [argument], 'additionalProperties': False}}}
+     for name, argument, description in [
+-        ('act', 'command', 'Execute one command in the real ALFWorld environment.'),
++        ('act', 'command', 'Execute one command in the real WebShop environment. Only call search[...] on the initial search page; otherwise call click[Back to Search] first. Repeating the same search does not provide new information. Search-results pagination actions click[Next >] and click[< Prev] are unavailable.'),
+         ('think', 'thought', 'Reason about the observed history; does not advance the environment.')]
+ ]
+ 
+--- before/adapted/adapter.py
++++ webshop/adapted/adapter.py
+@@ -1,4 +1,4 @@
+-"""Isolated ALFWorld ReAct/step-voting adapters. Importing performs no I/O."""
++"""Isolated WebShop ReAct/step-voting adapters. Importing performs no I/O."""
+ from common import SharedClient, run_session
+ from copy import deepcopy
+ from pathlib import Path
+@@ -12,12 +12,8 @@
+ 
+ HERE = Path(__file__).resolve().parent
+ ROOT = HERE.parent
+-PROMPTS = ROOT / 'upstream/ReAct/prompts/alfworld_3prompts.json'
+-PREFIXES = {
+-    'pick_clean_then_place': 'clean', 'pick_heat_then_place': 'heat',
+-    'pick_cool_then_place': 'cool', 'pick_and_place': 'put',
+-    'look_at_obj': 'examine', 'pick_two_obj': 'puttwo',
+-}
++PROMPTS = ROOT / 'task_examples.json'
++PREFIXES = {'webshop': 'webshop'}
+ 
+ 
+ class BudgetExceeded(RuntimeError):
+@@ -35,11 +31,11 @@
+ 
+ 
+ def build_prompt(task_type, initial_observation, config):
+-    if config['examples_per_task'] != 2 or config['example_indices'] != [1, 0]:
+-        raise ValueError('This comparison freezes exactly two examples, indices 1 then 0')
+-    data = json.loads(PROMPTS.read_text(encoding='utf-8'))
+-    suffix = PREFIXES[task_type]
+-    keys = [f'react_{suffix}_{i}' for i in config['example_indices']]
++    if config['examples_per_task'] != 1 or config['example_indices'] != [0]:
++        raise ValueError('The shared WebShop source example 0 is required')
++    from common import examples
++    source = examples(task_type, config)
++    data, keys = dict(source), [key for key, _ in source]
+     # Keep every source turn and fact; the client renders them as tool messages.
+     prompt = (INSTRUCTION + '\n'
+               + ''.join(f'\n[Example {i + 1}]\n' + data[key] for i, key in enumerate(keys))
+@@ -72,7 +68,7 @@
+     k = config[method]['k']
+     if (method == 'react' and k != 1) or k < 1:
+         raise ValueError('Invalid sampling configuration')
+-    # The original ALFWorld driver bypasses action_selection for k=1.
++    # The original WebShop driver bypasses action_selection for k=1.
+     actions = [complete(history) for _ in range(k)]
+     if any(not action for action in actions):
+         raise ValueError('Empty candidate; environment unchanged')
+@@ -93,10 +89,8 @@
+ 
+ 
+ def verify_upstream():
+-    manifest = json.loads((ROOT / 'upstream_manifest.json').read_text(encoding='utf-8'))
+-    for repo in manifest['repositories']:
+-        for row in repo['files']:
+-            path = ROOT / 'upstream' / repo['name'] / row['path']
+-            if hashlib.sha256(path.read_bytes()).hexdigest() != row['sha256']:
+-                raise ValueError(f'Upstream changed: {path}')
++    manifest = json.loads((ROOT / 'sources.json').read_text(encoding='utf-8'))
++    source = ROOT / 'upstream/WebShop.ipynb'
++    if hashlib.sha256(source.read_bytes()).hexdigest() != manifest['webshop_environment']['notebook_sha256']:
++        raise ValueError('WebShop source changed')
+     return True
+--- before/adapted/common.py
++++ webshop/adapted/common.py
+@@ -1,4 +1,4 @@
+-"""Shared ALFWorld input, transport, budgets, scoring and failure policy for ALL arms."""
++"""Shared WebShop input, transport, budgets, scoring and failure policy for ALL arms."""
+ from copy import deepcopy
+ from pathlib import Path
+ from threading import Lock
+@@ -11,10 +11,8 @@
+ HERE = Path(__file__).resolve().parent
+ ROOT = HERE.parent
+ METHODS = ('react', 'voting', 'rlm', 'llmcompiler')
+-PREFIXES = {'pick_clean_then_place': 'clean', 'pick_heat_then_place': 'heat',
+-            'pick_cool_then_place': 'cool', 'pick_and_place': 'put',
+-            'look_at_obj': 'examine', 'pick_two_obj': 'puttwo'}
+-PROMPTS = ROOT / 'upstream/ReAct/prompts/alfworld_3prompts.json'
++PREFIXES = {'webshop': 'webshop'}
++PROMPTS = ROOT / 'task_examples.json'
+ 
+ 
+ class BudgetExceeded(RuntimeError):
+@@ -33,8 +31,8 @@
+ 
+ def load_config():
+     config = json.loads((HERE / 'config.json').read_text(encoding='utf-8'))
+-    if config['examples_per_task'] != 2 or config['example_indices'] != [1, 0]:
+-        raise ValueError('Exactly two same-type examples in order 1,0 are required')
++    if config['examples_per_task'] != 1 or config['example_indices'] != [0]:
++        raise ValueError('The shared WebShop source example 0 is required')
+     if config['network_retries'] != 0:
+         raise ValueError('Network retries must remain disabled')
+     if config['rlm']['max_depth'] != 1:
+@@ -46,20 +44,12 @@
+     return config
+ 
+ 
+-def verify_frozen_baseline():
+-    manifest = json.loads((ROOT / 'manifest.json').read_text(encoding='utf-8'))
+-    for row in manifest['files']:
+-        if hashlib.sha256((ROOT / row['copy']).read_bytes()).hexdigest() != row['sha256']:
+-            raise ValueError('Frozen baseline changed: ' + row['copy'])
+-    return len(manifest['files'])
+-
+-
+ def examples(task_type, config):
+-    if config['examples_per_task'] != 2 or config['example_indices'] != [1, 0]:
+-        raise ValueError('Exactly two same-type examples in order 1,0 are required')
++    if config['examples_per_task'] != 1 or config['example_indices'] != [0]:
++        raise ValueError('The shared WebShop source example 0 is required')
+     data = json.loads(PROMPTS.read_text(encoding='utf-8'))
+-    keys = [f'react_{PREFIXES[task_type]}_{i}' for i in config['example_indices']]
+-    return [(key, data[key]) for key in keys]
++    keys = [f'{PREFIXES[task_type]}_{i}' for i in config['example_indices']]
++    return [(key, re.sub(r'^Action: think\[(.*)\]$', r'> think: \1', data[key], flags=re.M).replace('Action: ', '> ').replace('Observation: ', '')) for key in keys]
+ 
+ 
+ def normalize_action(text):
+@@ -68,11 +58,73 @@
+     line = text.strip().splitlines()[0].strip()
+     if line.startswith('>'):
+         line = line[1:].strip()
+-    if line.startswith('put '):
+-        line = re.sub(r' (?:in|on) ', ' in/on ', line)
+     if not line:
+         raise ValueError('Empty action')
+     return line
++
++
++def budget_messages(client, messages, role='decision'):
++    """One dispatch-time budget paragraph, shared by all WebShop adapters."""
++    config, method = client.config, client.method
++    messages = deepcopy(messages)
++    for message in messages:
++        if message['role'] == 'system' and re.search(r'(?m)^Budget status: ', message['content']):
++            message['content'] = re.sub(r'(?m)^Budget status: [^\n]*(?:\n|$)', '', message['content']).rstrip()
++    context = {}
++    if method == 'dag':
++        for message in messages[1:4]:
++            try:
++                value = json.loads(message.get('content') or '')
++            except (TypeError, ValueError):
++                continue
++            if isinstance(value, dict) and any(k in value for k in ('node', 'finalizer_round', 'purpose')):
++                context = value
++                break
++    if role == 'rlm_submodel' or context.get('purpose') == 'node_summary':
++        return messages
++    world = getattr(client, 'world', None)
++    if world is not None:
++        with world.lock:
++            real = world.calls
++            environment = real + world.exploration_calls + world.replay_calls
++    else:
++        real = environment = getattr(client, 'environment_calls', 0)
++    detail = getattr(client, 'budget_details', {})
++    other = []
++    if method == 'voting':
++        other += [f"candidates/decision {config['voting']['k']}",
++                  f"no-progress patience remaining {detail.get('patience_remaining', 5)}/5"]
++    if method in ('rlm', 'llmcompiler'):
++        from branch_support.session import RESOURCE_LIMIT
++        other += [f"analysis calls remaining {max(0, config['max_analysis_calls'] - client.analysis_calls)}/{config['max_analysis_calls']}",
++                  f'parallel model calls/private copies at most {RESOURCE_LIMIT}']
++    if method == 'rlm':
++        other += [f"root regular rounds remaining in this decision {detail.get('root_rounds_remaining', config['rlm']['max_iterations'])}/{config['rlm']['max_iterations']} (native fallback may follow)",
++                  f"recursion depth at most {config['rlm']['max_depth']}",
++                  f"REPL execution timeout {config['repl_timeout_seconds']}s and returned output at most {config['output_limit_characters']} characters"]
++    if method == 'llmcompiler':
++        other += [f"planning rounds remaining in this decision {detail.get('planning_rounds_remaining', config['llmcompiler']['max_replans'])}/{config['llmcompiler']['max_replans']}"]
++    if method == 'dag':
++        graph = config['dag']
++        other += [f"new nodes remaining {world.budget_nodes_remaining()}/{graph['max_nodes']} total nodes",
++                  f"parallel workers at most {graph['max_workers']}"]
++        limit = graph['finalizer_turn_limit'] if 'finalizer_round' in context else min(graph['worker_turn_limit'], graph['finalizer_turn_limit'])
++        turns = sum(m['role'] == 'assistant' for m in messages) + 1
++        other += [f'current node regular rounds remaining {max(0, limit - turns)}/{limit} (one native closing response may follow)']
++        other += [f"worker/finalizer regular round limits {graph['worker_turn_limit']}/{graph['finalizer_turn_limit']}"]
++    paragraph = (
++        f"Budget status: model calls remaining {max(0, config['max_model_calls'] - client.count)}/{config['max_model_calls']} "
++        f"(this request counted; all roles share the total); environment steps remaining {max(0, config['max_environment_calls'] - environment)}/{config['max_environment_calls']} "
++        f"(real actions + private exploration + replay); real actions remaining {max(0, config['max_decisions'] - real)}/{config['max_decisions']}; "
++        + ('other limits: ' + ', '.join(other) + '; ' if other else '')
++        + f"response output at most {config['max_tokens']} tokens, API timeout {config['timeout_seconds']}s, retries {config['network_retries']}, no episode token cap. "
++        'These are shared remaining counts at dispatch; parallel work also consumes them.'
++    )
++    if messages and messages[0]['role'] == 'system':
++        messages[0]['content'] += '\n\n' + paragraph
++    else:
++        messages.insert(0, {'role': 'system', 'content': paragraph})
++    return messages
+ 
+ 
+ class SharedClient:
+@@ -115,7 +167,8 @@
+                 raise exc
+             self.count += 1
+             index = self.count
+-        payload = self.payload(prompt, stop)
++            payload = self.payload(prompt, stop)
++            payload['messages'] = budget_messages(self, payload['messages'], role)
+         req = urllib.request.Request(self.config['base_url'] + '/chat/completions',
+             data=json.dumps(payload).encode('utf-8'), headers={
+                 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + self.key})
+@@ -161,30 +214,19 @@
+                 for key in ('prompt_tokens', 'completion_tokens', 'total_tokens')}
+ 
+ 
+-def read_task(factory, game_file):
+-    game = Path(game_file).resolve()
+-    matching = [p for p in factory.game_files if Path(p).resolve() == game]
+-    if len(matching) != 1:
+-        raise ValueError('Task must exist exactly once in the configured split')
+-    task_type = next((key for key in PREFIXES if any(p.startswith(key) for p in game.parts)), None)
+-    if task_type is None:
+-        raise ValueError('Unknown task type')
+-    factory.game_files = matching
+-    return game, task_type
+-
+-
+ def initial_observation(obs):
+     if not isinstance(obs, (list, tuple)) or len(obs) != 1 or not isinstance(obs[0], str):
+         raise ValueError('Expected batch_size=1 text observation')
+-    return '\n'.join(obs[0].split('\n\n')[1:]) if '\n\n' in obs[0] else obs[0]
++    return obs[0]
+ 
+ 
+ def run_session(env, decide, client, method, task_type, observation, config, output):
+     """One immutable observation history; exactly one physical action per selected decision."""
+     history, trace, calls = observation + '\n>', [], 0
+     aligned = method in ('react', 'voting')
+-    won = False
++    won, score = False, 0.0
+     patience = 0
++    client.environment_calls = 0
+     result = {'method': method, 'example_keys': [key for key, _ in examples(task_type, config)],
+               'success': False, 'status': 'decision_budget_exhausted'}
+     try:
+@@ -197,12 +239,11 @@
+                 result['status'] = 'environment_budget_exhausted'
+                 break
+             client.check() if hasattr(client, 'check') else None
++            client.budget_details = {'patience_remaining': 5 - patience}
+             selected, detail = decide(history, task_type, index)
+             client.check() if hasattr(client, 'check') else None
+             action = (selected['action'].strip() if aligned and selected['action'].strip().startswith('think:')
+                       else normalize_action(selected['action']))
+-            if aligned:
+-                action = re.sub(r'^put (.+?) (?:in/on|into|in|on) (.+)$', r'move \1 to \2', action)
+             suffix = selected.get('thought_suffix', '')
+             if action.startswith('think:'):
+                 history += suffix + f' {action}\nOK.\n>'
+@@ -210,10 +251,12 @@
+             else:
+                 # Count every attempted transition, including environment exceptions.
+                 calls += 1
++                client.environment_calls = calls
+                 obs, reward, done, info = env.step([action])
+                 if not (len(obs) == len(reward) == len(done) == 1 and len(info['won']) == 1):
+                     raise ValueError('Invalid environment batch response')
+                 won = bool(info['won'][0])
++                score = float(reward[0]) if done[0] else 0.0
+                 trace.append({'selection': detail, 'action': action, 'observation': obs[0],
+                               'reward': reward[0], 'won': won, 'done': bool(done[0])})
+                 history += suffix + f' {action}\n{obs[0]}\n>'
+@@ -223,7 +266,7 @@
+             if result['status'] in ('success', 'environment_terminated'):
+                 break
+             if method == 'voting':
+-                # Restore the authors' alfworld_run max_patience=5 guard.
++                # Retain the existing Voting patience limit.
+                 feedback = trace[-1]['observation']
+                 patience = patience + 1 if feedback in ('Nothing happens.', 'OK.') else 0
+                 if patience == 5:
+@@ -234,7 +277,7 @@
+                       success=bool(aligned and won), error_type=type(exc).__name__)
+     if aligned and not won and result['status'] != 'failed' and calls >= action_limit:
+         result['status'] = 'environment_budget_exhausted'
+-    result.update(environment_calls=calls, model_calls=getattr(client, 'count', None),
++    result.update(score=score, environment_calls=calls, model_calls=getattr(client, 'count', None),
+                   analysis_calls=getattr(client, 'analysis_calls', 0),
+                   usage=client.usage() if hasattr(client, 'usage') else {})
+     if aligned:
+--- before/adapted/compiler_method.py
++++ webshop/adapted/compiler_method.py
+@@ -3,16 +3,15 @@
+ from pathlib import Path
+ import json
+ import itertools
++import re
+ from common import BudgetExceeded, write
+ from native import load_compiler
+-from method_prompts import compiler_prompts, organize_compiler_prompt, CONTRACT
+-from repl_bridge import ReplWorker
++from method_prompts import compiler_prompts, organize_compiler_prompt, COMPILER_CONTRACT
+ 
+ 
+ class CompilerStrategy:
+-    def __init__(self, client, config, output, worker_factory=ReplWorker):
++    def __init__(self, client, config, output):
+         self.client, self.config, self.output = client, config, Path(output)
+-        self.worker_factory = worker_factory
+         self.world = None
+ 
+     def decide(self, history, task_type, index):
+@@ -28,13 +27,14 @@
+         from src.utils.logger_utils import enable_logging
+         from compiler_protocol import validate_response
+         client, config = self.client, self.config
+-        output, factory = self.output, self.worker_factory
++        output = self.output
+         out = output / 'llmcompiler' / f'decision_{index:03d}'
+         planner_examples, joinner, records = compiler_prompts(task_type, config)
+         write(out / 'examples.json', records)
+         last_joinner = []
+         tool_ids = itertools.count(1)
+         world = self.world
++        planning_rounds = 0
+         from branch_support.session import RESOURCE_LIMIT
+         tool_slots = asyncio.Semaphore(RESOURCE_LIMIT)
+ 
+@@ -47,9 +47,13 @@
+ 
+             @property
+             def _llm_type(self):
+-                return 'shared-paratera-alfworld'
++                return 'shared-paratera-webshop'
+ 
+             def invoke_native(self, messages, stop, role):
++                nonlocal planning_rounds
++                if role == 'planner':
++                    planning_rounds += 1
++                client.budget_details = {'planning_rounds_remaining': max(0, config['llmcompiler']['max_replans'] - planning_rounds)}
+                 roles = {'human': 'user', 'ai': 'assistant', 'system': 'system'}
+                 wire = [{'role': roles[m.type], 'content': m.content} for m in messages]
+                 text = self._client.request(wire, stop=stop, role='compiler_' + role)
+@@ -72,20 +76,74 @@
+             async def _call_async(self, messages, callbacks=None, stop=None, **kwargs):
+                 return AIMessage(content=await asyncio.to_thread(self.invoke_native, messages, stop, 'planner'))
+ 
+-        async def execute_repl(*arguments):
+-            worker = None
++        async def execute_tool(name, *arguments):
+             from branch_support.session import HelperScope
+-            scope = HelperScope(world, f'compiler:{index}:tool:{next(tool_ids)}') if world is not None else None
++            scope = HelperScope(world, f'compiler:{index}:tool:{next(tool_ids)}')
++            observations = []
+             try:
+-                if len(arguments) != 1 or not isinstance(arguments[0], str):
+-                    raise ValueError('repl requires one Python code string')
++                client.analysis_call()
++                if name == 'search':
++                    if len(arguments) != 1 or not isinstance(arguments[0], str):
++                        raise ValueError('search requires a query string')
++                    query = arguments[0]
++                    item = None
++                else:
++                    if len(arguments) != 2 or type(arguments[1]) is not int:
++                        raise ValueError('explore requires a search result and a zero-based item index')
++                    listing = json.loads(arguments[0])
++                    query = listing['query']
++                    if not 0 <= arguments[1] < len(listing['items']):
++                        return json.dumps({'authoritative': False, 'executed': False,
++                                           'error': 'no_item_at_index'})
++                    item = listing['items'][arguments[1]]
++
+                 def execute():
+-                    nonlocal worker
+-                    kwargs = {'environment_helper': scope.call} if scope else {}
+-                    worker = factory(history, client, config, output, allow_submodels=False, **kwargs)
+-                    return worker.execute(arguments[0])
+-                frame = await asyncio.to_thread(execute)
+-                return json.dumps({'output': frame['stdout'] + frame['stderr']}, ensure_ascii=False)
++                    def step(command):
++                        feedback = scope.call('explore', {'command': command})
++                        observations.append(feedback)
++                        return feedback
++
++                    # Use public feedback to navigate; never read simulator internals.
++                    current = world.observation
++                    if current == 'Invalid action!':
++                        current = next((r['observation'] for r in reversed(world.records)
++                                        if r['observation'] != 'Invalid action!'), world.initial_observation)
++                    if item is None:
++                        recorded = next((r for r in reversed(world.records)
++                                         if r['command'] == 'search[' + query + ']'
++                                         and r['observation'] != 'Invalid action!'), None)
++                        if recorded and current == recorded['observation']:
++                            return {'query': query, 'items': re.findall(r'\[([A-Z0-9]{10})\]', current),
++                                    'authoritative': False, 'observations': [recorded]}
++                    same_listing = item is not None and current == listing['observations'][-1].get(
++                        'latest_observation', listing['observations'][-1].get('observation'))
++                    commands = [] if same_listing else (
++                        ([] if '[Search]' in current else ['click[Back to Search]']) + ['search[' + query + ']'])
++                    if item is not None:
++                        commands.append('click[' + item + ']')
++                    for command in commands:
++                        feedback = step(command)
++                        if not feedback.get('executed') or feedback.get('latest_observation') == 'Invalid action!':
++                            return {'query': query, 'items': [], 'authoritative': False,
++                                    'observations': observations, 'error': feedback.get('error', 'invalid_action')}
++                    page = feedback['latest_observation']
++                    if item is None:
++                        return {'query': query, 'items': re.findall(r'\[([A-Z0-9]{10})\]', page),
++                                'authoritative': False, 'observations': observations}
++                    for section in ('Description', 'Attributes', 'Features'):
++                        if '[' + section + ']' not in page:
++                            continue
++                        for command in ('click[' + section + ']', 'click[< Prev]'):
++                            feedback = step(command)
++                            if not feedback.get('executed') or feedback.get('latest_observation') == 'Invalid action!':
++                                return {'item': item, 'authoritative': False, 'observations': observations,
++                                        'error': feedback.get('error', 'invalid_action')}
++                    return {'item': item, 'authoritative': False, 'observations': observations}
++
++                return json.dumps(await asyncio.to_thread(execute), ensure_ascii=False)
++            except (ValueError, KeyError, TypeError) as exc:
++                return json.dumps({'error_type': type(exc).__name__, 'executed': False,
++                                   'authoritative': False, 'observations': observations})
+             except Exception as exc:
+                 # Native scheduler must finish its event; the shared fatal check
+                 # then fails the episode before any subsequent model/env action.
+@@ -93,35 +151,36 @@
+                 return json.dumps({'error_type': type(exc).__name__, 'executed': False})
+             finally:
+                 try:
+-                    if worker is not None:
+-                        await asyncio.to_thread(worker.close)
+-                except Exception as exc:
+-                    client.fatal = client.fatal or exc
+-                try:
+-                    if scope:
+-                        await asyncio.to_thread(scope.close)
++                    await asyncio.to_thread(scope.close)
+                 except Exception as exc:
+                     # Return to the native scheduler so its task event is set;
+                     # the next client/host check raises the original failure.
+                     client.fatal = client.fatal or exc
+ 
+-        async def repl(*arguments):
+-            # Keep native scheduling/dependencies; bound host analysis resources.
++        async def search(*arguments):
+             async with tool_slots:
+-                return await execute_repl(*arguments)
+-
+-        tool = Tool(name='repl', func=repl, description=(
+-            'repl(code: str) -> str:\nExecute Python on the complete observed history string context. '
+-            'Each call uses a fresh read-only-input process, without shared variables or submodel helpers. '
+-            'Independent history analyses can execute in parallel; use $id for dependent observations. '
+-            'observe() reads public real state without stepping. explore(command, branch="default") '
+-            'continues a private copy within this tool call; explore_batched(trials) investigates '
+-            'distinct named branches. Private feedback never changes the real room; '
+-            'only the final Finish(command) is committed by the host.'),
+-            stringify_rule=lambda args: 'repl(' + repr(args[0]) + ')')
++                return await execute_tool('search', *arguments)
++
++        async def explore(*arguments):
++            async with tool_slots:
++                return await execute_tool('explore', *arguments)
++
++        tools = [Tool(name='search', func=search, description=(
++            'search(query: str) -> str: Send the query to WebShop in a private copy and return '
++            'a JSON search result with query, up to ten item IDs, and the actual listing observations. '
++            'Repeating the same search does not provide new information.'),
++            stringify_rule=lambda args: 'search(' + repr(args[0]) + ')'),
++            Tool(name='explore', func=explore, description=(
++            'explore(search_result: str, item_index: int) -> str: Inspect one zero-based item from '
++            'the search JSON (use native $id dependency). In an independent private copy, open '
++            'the item detail page and its visible Description, Attributes, and Features links; '
++            'return actual observations including available options and price. Calls for different '
++            'items can run concurrently. Never buys or transfers private selections. '
++            'Search-results pagination actions click[Next >] and click[< Prev] are unavailable.'),
++            stringify_rule=lambda args: 'explore(' + repr(args[0]) + ', ' + repr(args[1]) + ')')]
+         llm = EndpointChat()
+         enable_logging(False)
+-        compiler = native.LLMCompiler(tools=[tool], planner_llm=llm,
++        compiler = native.LLMCompiler(tools=tools, planner_llm=llm,
+             planner_example_prompt=planner_examples, planner_example_prompt_replan=planner_examples,
+             planner_stop=[END_OF_PLAN], planner_stream=config['llmcompiler']['planner_stream'],
+             agent_llm=llm, joinner_prompt=joinner, joinner_prompt_final=joinner,
+@@ -131,11 +190,15 @@
+         write(out / 'prompts.json', {'planner': compiler.planner.system_prompt,
+               'replanner': compiler.planner.system_prompt_replan, 'joinner': joinner})
+         # Context contains all and only observed input, identical to other arms.
+-        answer = await compiler.arun(CONTRACT + '\n\nCurrent observed history:\n' + history)
++        answer = await compiler.arun(COMPILER_CONTRACT + '\n\nCurrent observed history:\n' + history)
+         client.check()
+         if not last_joinner:
+             raise ValueError('Missing native joinner output')
+         _, _, is_replan = compiler._parse_joinner_output(last_joinner[-1])
+         if is_replan:
+             raise BudgetExceeded('Native replanning limit exhausted; no command submitted')
++        # Preserve the complete command after the native joinner has finished.
++        submitted = re.search(r'^Action:\s*Finish\((.*)\)\s*$', last_joinner[-1], re.MULTILINE)
++        if submitted is not None:
++            answer = submitted.group(1).strip()
+         return {'action': answer, 'thought_suffix': ''}, {'method': 'llmcompiler', 'submitted': answer}
+--- before/adapted/compiler_protocol.py
++++ webshop/adapted/compiler_protocol.py
+@@ -1,80 +1,8 @@
+-"""Native plan validation retained; invalid output fails without method-specific retries."""
+-import ast
+-import re
+-
+-from src.llm_compiler.output_parser import ID_PATTERN, LLMCompilerPlanParser
+-from src.tools.base import Tool
++"""Transport checks only; the upstream parser and joinner control native plans."""
+ 
+ 
+ class NativeFormatError(ValueError):
+     pass
+-
+-
+-async def _never_execute(*args):
+-    raise RuntimeError('Validation must not execute tools')
+-
+-
+-def validate_plan(text):
+-    if re.search(r'(?m)^\s*</?[^>\n]*DSML[^>\n]*>', text):
+-        raise NativeFormatError('DSML tool tags are not a native numbered plan')
+-    actions = []
+-    for raw_line in text.splitlines():
+-        line = raw_line.strip()
+-        line = re.sub(r'\s*<END_OF_PLAN>\s*$', '', line).strip()
+-        if not line or line.startswith('Thought:') or line == 'Current Plan:':
+-            continue
+-        match = re.fullmatch(r'(\d+)\.\s+(.+)', line)
+-        if not match:
+-            # Native parser tolerates explanatory prose; never silently drop a
+-            # malformed numbered action or other tool-call control syntax.
+-            if re.match(r'\d+\.', line) or line.startswith(('<', '```', '{', '[', 'Observation:', 'Action:')):
+-                raise NativeFormatError('Invalid action/control line; use one numbered action per line')
+-            continue
+-        index, expression = int(match[1]), match[2]
+-        try:
+-            call = ast.parse(expression, mode='eval').body
+-        except SyntaxError as exc:
+-            raise NativeFormatError('Invalid Python call syntax in numbered action') from exc
+-        if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name):
+-            raise NativeFormatError('Each numbered action must be repl(...) or join()')
+-        name = call.func.id
+-        if name not in ('repl', 'join'):
+-            raise NativeFormatError('Unknown tool: ' + name)
+-        if call.keywords:
+-            raise NativeFormatError('Use positional arguments in the native text plan')
+-        if name == 'join':
+-            if call.args:
+-                raise NativeFormatError('join() takes no arguments')
+-        else:
+-            if len(call.args) != 1:
+-                raise NativeFormatError('repl requires exactly one quoted Python code string')
+-            try:
+-                code = ast.literal_eval(call.args[0])
+-            except (ValueError, TypeError, SyntaxError) as exc:
+-                raise NativeFormatError('repl argument must be a literal Python string') from exc
+-            if not isinstance(code, str):
+-                raise NativeFormatError('repl argument must be a Python string')
+-            for value in re.findall(ID_PATTERN, expression):
+-                if not 1 <= int(value) < index:
+-                    raise NativeFormatError('Dependencies must reference preceding actions in this plan')
+-        actions.append((index, name))
+-    if not actions:
+-        raise NativeFormatError('No numbered actions were found')
+-    if [index for index, _ in actions] != list(range(1, len(actions) + 1)):
+-        raise NativeFormatError('Use unique contiguous IDs 1..N for the current plan')
+-    if [name for _, name in actions].count('join') != 1 or actions[-1][1] != 'join':
+-        raise NativeFormatError('The plan must end with exactly one join()')
+-    # Check the exact upstream parser too; do not replace its interpretation.
+-    parser = LLMCompilerPlanParser([Tool('repl', _never_execute, 'repl(code: str) -> str')])
+-    try:
+-        tasks = parser.parse(text)
+-    except Exception as exc:
+-        raise NativeFormatError('Upstream parser could not parse this plan: ' + type(exc).__name__) from exc
+-    if len(tasks) != len(actions) or not tasks[len(actions)].is_join:
+-        raise NativeFormatError('The full plan did not survive native parsing')
+-    for task in tasks.values():
+-        if any(dependency not in tasks or dependency >= task.idx for dependency in task.dependencies):
+-            raise NativeFormatError('Invalid dependency graph')
+ 
+ 
+ def validate_response(value, role):
+@@ -90,13 +18,4 @@
+     text = message.get('content')
+     if message.get('tool_calls') or not isinstance(text, str) or not text.strip():
+         raise NativeFormatError('Expected nonempty native text, not API tool calls')
+-    if re.search(r'(?m)^\s*</?[^>\n]*DSML[^>\n]*>', text):
+-        raise NativeFormatError('DSML tool tags are not the required native text protocol')
+-    if role == 'planner':
+-        validate_plan(text)
+-    elif role == 'joinner':
+-        controls = re.findall(r'(?m)^Action:\s*(Finish|Replan)\(([^\n]*)\)\s*$', text)
+-        if len(controls) != 1:
+-            raise NativeFormatError('Return exactly one native Action: Finish(...) or Action: Replan(...)')
+     return text
+-
+--- before/adapted/config.json
++++ webshop/adapted/config.json
+@@ -9,9 +9,8 @@
+   "max_model_calls": 100,
+   "max_environment_calls": 100,
+   "max_decisions": 50,
+-  "examples_per_task": 2,
++  "examples_per_task": 1,
+   "example_indices": [
+-    1,
+     0
+   ],
+   "react": {
+@@ -26,7 +25,6 @@
+   },
+   "key_env": "PARATERA_API_KEY",
+   "network_retries": 0,
+-  "split": "eval_out_of_distribution",
+   "sampling": {
+     "temperature": 0,
+     "top_p": 1
+@@ -46,5 +44,6 @@
+     "top_p": 1,
+     "planner_stream": false,
+     "max_replans": 50
+-  }
++  },
++  "webshop_url": "http://127.0.0.1:3001"
+ }
+--- before/adapted/method_prompts.py
++++ webshop/adapted/method_prompts.py
+@@ -1,25 +1,44 @@
+-"""Two identical source tasks, rendered in each native method's actual protocol."""
++"""The shared source task, rendered in each native method's actual protocol."""
+ from pathlib import Path
+ import json
+ import re
+ from common import ROOT, examples
+ 
+ CONTRACT = (
+-    'Choose exactly one next ALFWorld command. Python context contains only public real history '
++    'WebShop is an interactive shopping task: search for products, inspect details, select options, and purchase a product according to the user\'s requirements. '
++    'The more fully the purchased product satisfies the user\'s requirements, the higher the score. '
++    'Use the product detail page as the definitive source of product information. '
++    'Only call search[...] on the initial search page; otherwise call click[Back to Search] first. '
++    'Repeating the same search does not provide new information. '
++    'Choose exactly one next WebShop command. Python context contains only public real history '
+     'and recorded private investigations, never hidden state. observe() reads current real state '
+     'without stepping. explore(command, branch="default") tries one command in a named private '
+-    'copy; repeated calls with the same branch continue that copy. First use resets and replays '
+-    'the captured real prefix, counting replay steps against the shared environment budget. '
+-    'explore_batched([{"branch":"A","commands":["go to desk 1"]}, '
+-    '{"branch":"B","commands":["go to shelf 1"]}]) runs distinct investigations concurrently '
+-    '(at most four active copies at a time; capacity exhaustion returns non-executed feedback). '
++    'copy; click[Buy Now] is forbidden in private copies; repeated calls with the same branch continue that copy. First use resets and replays '
++    'the captured real prefix. '
++    'explore_batched([{"branch":"A","commands":["search[bright citrus deodorant]"]}, '
++    '{"branch":"B","commands":["search[bright citrus deodorant sensitive skin]"]}]) runs distinct investigations concurrently '
++    '(capacity exhaustion returns non-executed feedback). '
+     'Copies close at the end of the RLM decision or Compiler tool call; later decisions/tools '
+-    'start fresh copies from the current real prefix. All exploration results are authoritative=false: private possession, '
+-    'position, open containers, and success never transfer to the real task. Check observe() '
++    'start fresh copies from the current real prefix. All exploration results are authoritative=false: private option selections, '
++    'navigation, and success never transfer to the real task. Check observe() '
+     'before submitting one real command through native FINAL(command) or Finish(command). '
+-    'Use bare ALFWorld command text without quotes or a multi-command plan. Only the real '
+-    'environment won flag scores success. Real actions are capped at 50; real actions plus '
+-    'exploration and replay share 100 steps; all model roles share 100 requests; no retries.'
++    'Use search[query] or click[visible link or option] command text without quotes or a multi-command plan. '
++    'Search-results pagination actions click[Next >] and click[< Prev] are unavailable. Only the real '
++    'environment won flag scores success.'
++)
++
++
++COMPILER_CONTRACT = (
++    CONTRACT.split('Choose exactly one next WebShop command.', 1)[0].replace(
++        'Only call search[...] on the initial search page; otherwise call click[Back to Search] first. ',
++        'When submitting a real search[...] command, use the initial search page; otherwise submit click[Back to Search] first. ').replace(
++        'Repeating the same search does not provide new information. ', '')
++    + 'Use search and explore to inspect all returned items before choosing a purchase; '
++    'independent item explorations run concurrently through native task dependencies. '
++    'Tools use private copies and return public observations only; private navigation and options never transfer. '
++    'Each copy replays the current real prefix and closes after its tool call. Reuse recorded findings in later decisions. '
++    'Submit exactly one next real search[query] or click[visible link or option] command through Finish(command); '
++    'only the real purchase is scored.'
+ )
+ 
+ 
+@@ -43,29 +62,28 @@
+         key = demo['key']
+         raw = originals[key]
+         investigations = []
+-        for name, records in [('object', demo['B_private_copy']), ('destination', demo['C_private_copy'])]:
++        for name, records in [('listing', demo['B_private_copy']), ('item', demo['C_private_copy'])]:
+             steps = [r for r in records if r['tool'] == 'explore']
+             investigations.append({'branch': name, 'commands': [r['arguments']['command'] for r in steps]})
+         code = 'print(observe())\nfindings = explore_batched(' + repr(investigations) + ')\nprint(findings)'
+         feedback = [{'branch': name, 'authoritative': False,
+                      'observations': [r['returned_observation'] for r in records if r['tool'] == 'explore']}
+-                    for name, records in [('object', demo['B_private_copy']), ('destination', demo['C_private_copy'])]]
++                    for name, records in [('listing', demo['B_private_copy']), ('item', demo['C_private_copy'])]]
+         output = [f'Example task {len(rendered) + 1}:\n' + demo['initial_observation']]
+         if method == 'rlm':
+             output += ['Root investigates in REPL:', '```repl\n' + code + '\n```',
+                        'Private returned observations (not real task state):\n' + json.dumps(feedback, ensure_ascii=False),
+                        'Root may delegate interpretation of these actual findings:',
+                        '```repl\nprint(llm_query("Given real history and private findings, recommend one real command; '
+-                       'private state does not transfer.\\n" + context + "\\n" + str(findings)))\nprint(observe())\n```']
++                       'private selections do not transfer.\\n" + context + "\\n" + str(findings)))\nprint(observe())\n```']
+         elif method == 'llmcompiler':
+-            codes = ['print(explore_batched(' + repr([trial]) + '))' for trial in investigations]
+-            combine = 'left = $1\nright = $2\nprint(left["output"])\nprint(right["output"])\nprint(observe())'
+-            output += ['Planner (independent tool calls run concurrently, then native dependencies):',
+-                       '1. repl(' + json.dumps(codes[0]) + ')',
+-                       '2. repl(' + json.dumps(codes[1]) + ')',
+-                       '3. repl(' + json.dumps(combine) + ')', '4. join()<END_OF_PLAN>',
+-                       'Tool 1/2 private observations (not real task state):\n' + json.dumps(feedback, ensure_ascii=False),
+-                       'Tool 3 receives $1/$2 outputs and reads the unchanged real state.']
++            query = investigations[0]['commands'][0][7:-1]
++            item_ids = re.findall(r'\[([A-Z0-9]{10})\]', feedback[0]['observations'][0])
++            output += ['Planner:', '1. search(' + json.dumps(query) + ')']
++            output += [f'{i + 2}. explore("$1", {i})' for i in range(len(item_ids))]
++            output += [f'{len(item_ids) + 2}. join()<END_OF_PLAN>',
++                       'Search source feedback:\n' + feedback[0]['observations'][0],
++                       'Source detail feedback for B078GWRC1J:\n' + feedback[1]['observations'][-1]]
+         else:
+             raise ValueError(method)
+         for i, record in enumerate(demo['D_real_execution']):
+@@ -77,7 +95,7 @@
+             else:
+                 if any(r['tool'] == 'act' for r in demo['D_real_execution'][:i]):
+                     output += ['Next decision uses updated real history. Planner:',
+-                               '1. repl("print(observe())")', '2. join()<END_OF_PLAN>']
++                               '1. join()<END_OF_PLAN>']
+                 output += ['Joinner:', 'Thought: Use private evidence to choose the next step; act from the real state.',
+                            f'Action: Finish({command})']
+             output += ['Host commits that one REAL command; source demonstration feedback:\n' + record['returned_observation']]
+@@ -94,36 +112,43 @@
+     end_marker = 'IMPORTANT: When you are done'
+     if reference.count(start_marker) != 1 or reference.count(end_marker) != 1:
+         raise ValueError('RLM prompt boundaries differ from frozen reference')
+-    # Replace only the example span, retaining surrounding mechanism paragraphs.
++    # Retain native context-access guidance; replace the task protocol and examples.
+     before = reference.split(start_marker, 1)[0]
+     before = re.sub(r'Your context is a str with \d+ total characters, and is broken up into chunks of char lengths: \[\d+\]\.',
+                     'Context size metadata is supplied by the runtime for the current history.', before)
+-    after = end_marker + reference.split(end_marker, 1)[1]
++    after = (
++        'Each RLM completion chooses one next real WebShop command, not the entire shopping sequence. '
++        'The runtime executes the REPL code after your reply ends and returns its output in the next turn; '
++        'end the reply after the code and wait for that feedback. '
++        'Once the next command is determined and the real state has been checked with observe(), '
++        'return FINAL(command) outside the code block, or FINAL_VAR(variable_name) if that variable contains the command. '
++        'This ends the current decision; the host executes the command and starts the next decision with updated context.'
++    )
+     demo, records = render_examples(task_type, config, 'rlm')
+     replaced = ('When you want to execute Python code in the REPL environment, wrap it '
+-                'in triple backticks with the repl language identifier.\n\n' + CONTRACT
+-                + '\n\nHere are two examples adapted to recursive investigation and real execution:\n\n' + demo)
+-    return before + replaced + '\n\n' + after + '\n\n' + CONTRACT, records
++                'in triple backticks with the repl language identifier.\n\n'
++                + CONTRACT.replace('Choose exactly one next WebShop command. ', '').replace(
++                    'Check observe() before submitting one real command through native FINAL(command) or Finish(command). ', '')
++                + '\n\nHere are the shared example adapted to recursive investigation and real execution:\n\n' + demo)
++    return before + replaced + '\n\n' + after, records
+ 
+ 
+ def compiler_prompts(task_type, config):
+     demo, records = render_examples(task_type, config, 'llmcompiler')
+     context = (
+-        CONTRACT + '\nThe repl(code: str) tool executes Python on the complete string context. '
+-        'Each tool call has a fresh process, its own private-copy lifetime, and no shared variables. Independent '
+-        'investigations can run concurrently. Pass returned findings using native $id dependencies. '
++        COMPILER_CONTRACT + '\n'
++        'Search-results pagination actions click[Next >] and click[< Prev] are unavailable.\n'
+         'A plan finishes with join(); if evidence is insufficient the joinner requests Replan. '
+-        'Further plans can inspect public history or investigate private copies. Never send a household command to repl '
+-        'as Python; Finish(command) submits it to the host.\n'
++        'Search results feed independent explore calls through native $id dependencies.\n'
+     )
+-    examples_text = 'Here are two same-type task demonstrations:\n' + demo + '\n'
++    examples_text = 'Here are the shared task demonstration:\n' + demo + '\n'
+     joinner = (
+-        'Choose the next real action in an interactive ALFWorld task using Observation, Thought, and Action. '
++        'Choose the next real action in an interactive WebShop task using Observation, Thought, and Action. '
+         'Thought reasons from real feedback and recorded private findings in 1-2 sentences.\n'
+         + context + '\n' + demo + '\n'
+         'Return exactly one native control: Thought: <reason> followed by '
+-        'Action: Finish(<one next ALFWorld command>) or Action: Replan(<missing history evidence>). '
+-        'Finish ends only this next-action decision, never declares the household task successful.'
++        'Action: Finish(<one next WebShop command>) or Action: Replan(<missing history evidence>). '
++        'Finish ends only this next-action decision, never declares the shopping task successful.'
+     )
+     return examples_text, joinner, records
+ 
+@@ -137,10 +162,7 @@
+     if supplied != examples_text:
+         raise ValueError('Unexpected supplied planner examples')
+     instructions = (
+-        CONTRACT + '\nPython context contains the complete current observed history. '
+-        'Each repl call starts with fresh variables; use native $id observations for dependencies. '
+-        'Only analysis is parallel; the host commits exactly one Finish(command) afterward. '
+-        'A repl result is a JSON object containing string field output. '
+-        'If more evidence is needed, use native Replan and investigate; each new tool starts new private copies.\n\n'
++        COMPILER_CONTRACT + '\nIf sufficient evidence is already recorded in the observed history, '
++        'join() can use it without repeating tools. If more evidence is needed, use native Replan.\n\n'
+     )
+     return rules + instructions + marker + examples_text
+--- before/adapted/native.py
++++ webshop/adapted/native.py
+@@ -6,7 +6,7 @@
+ 
+ sys.dont_write_bytecode = True
+ 
+-BASE = ROOT / 'baseline/context_optimization'
++BASE = ROOT.parents[1]
+ RLM_SOURCE = BASE / 'experiments/codeqa/rlm/source'
+ COMPILER_SOURCE = BASE / 'llmcompiler/upstream'
+ # Already present dependencies from the completed CodeQA compiler experiment.
+--- before/adapted/preview.py
++++ webshop/adapted/preview.py
+@@ -1,19 +1,23 @@
+-"""Offline prompt preview ONLY. No API, credential, or ALFWorld initialization."""
++"""Offline prompt preview ONLY. No API, credential, or WebShop initialization."""
+ import argparse
+ import json
+ from pathlib import Path
++from types import SimpleNamespace
+ from adapter import HERE, PREFIXES, build_prompt, verify_upstream
+-from common import METHODS, load_config
++from common import METHODS, load_config, budget_messages
+ from method_prompts import rlm_prompt, compiler_prompts
+ from action_protocol import tool_messages, tool_payload
+ 
+ 
+ def main():
+     parser = argparse.ArgumentParser(description=__doc__)
+-    parser.add_argument('--task-type', choices=PREFIXES, default='pick_and_place')
++    parser.add_argument('--task-type', choices=PREFIXES, default='webshop')
+     parser.add_argument('--method', choices=METHODS, default='react')
+     args = parser.parse_args()
+     config = load_config()
++    budget = SimpleNamespace(config=config, method=args.method, count=1, analysis_calls=0,
++        budget_details={'root_rounds_remaining': config['rlm']['max_iterations'] - 1,
++                        'planning_rounds_remaining': config['llmcompiler']['max_replans'] - 1})
+     verify_upstream()
+     observation = '[CURRENT OBSERVATION AND TASK PLACEHOLDER; NOT AN EXPERIMENT]'
+     prompt, keys = build_prompt(args.task_type, observation, config)
+@@ -23,11 +27,13 @@
+         plan, joinner, _ = compiler_prompts(args.task_type, config)
+         prompt = 'PLANNER EXAMPLES\n' + plan + '\nJOINNER\n' + joinner
+     print(json.dumps({'mode': 'offline_preview', 'examples': keys,
+-                      'same_prompt_for_react_and_voting': True}, ensure_ascii=False))
++                      'same_task_and_action_protocol_for_react_and_voting': True}, ensure_ascii=False))
+     if args.method in ('react', 'voting'):
+-        print(json.dumps(tool_payload({'messages': tool_messages(prompt)}), ensure_ascii=False, indent=2))
++        payload = tool_payload({'messages': tool_messages(prompt)})
++        payload['messages'] = budget_messages(budget, payload['messages'])
++        print(json.dumps(payload, ensure_ascii=False, indent=2))
+     else:
+-        print(prompt)
++        print(budget_messages(budget, [{'role': 'system', 'content': prompt}])[0]['content'])
+ 
+ 
+ if __name__ == '__main__':
+--- before/adapted/repl_bridge.py
++++ webshop/adapted/repl_bridge.py
+@@ -14,7 +14,7 @@
+     def __init__(self, context, client, config, output, allow_submodels=False, environment_helper=None):
+         self.client, self.config, self.output = client, config, Path(output)
+         self.environment_helper = environment_helper
+-        self.name = 'alfworld-analysis-' + uuid.uuid4().hex
++        self.name = 'webshop-analysis-' + uuid.uuid4().hex
+         command = ['docker', 'run', '--rm', '-i', '--name', self.name,
+             '--network', 'none', '--read-only', '--user', '65534:65534',
+             '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+--- before/adapted/rlm_method.py
++++ webshop/adapted/rlm_method.py
+@@ -2,9 +2,10 @@
+ from contextlib import contextmanager
+ from pathlib import Path
+ import json
++import re
+ from common import write
+ from native import load_rlm
+-from method_prompts import rlm_prompt, CONTRACT
++from method_prompts import rlm_prompt
+ from repl_bridge import ReplWorker
+ 
+ 
+@@ -27,10 +28,16 @@
+         client, config = self.client, self.config
+         factory, episode_output = self.worker_factory, self.output
+         world = self.world
++        last_root_reply = None
++        root_rounds = 0
+ 
+         class Handler:
+             def completion(self, messages, model=None):
+-                return client.request(messages, role='rlm_root')
++                nonlocal last_root_reply, root_rounds
++                root_rounds += 1
++                client.budget_details = {'root_rounds_remaining': max(0, config['rlm']['max_iterations'] - root_rounds)}
++                last_root_reply = client.request(messages, role='rlm_root')
++                return last_root_reply
+ 
+             def get_usage_summary(self):
+                 usage = client.usage()
+@@ -77,11 +84,16 @@
+             max_depth=config['rlm']['max_depth'], max_iterations=config['rlm']['max_iterations'],
+             custom_system_prompt=prompt, logger=RLMLogger(log_dir=str(out), file_name='native'), verbose=False)
+         # No physical simulator object is exposed to native code or submodels.
+-        result = root.completion(history, root_prompt=CONTRACT)
++        result = root.completion(history, root_prompt=json.loads(history)['initial_observation']
++            + '\n\nChoose one next real WebShop command using the REPL context and the rules above.')
+         client.check()
+         action = result.response
+         # The native iteration-limit fallback returns raw text rather than parsing FINAL.
+         parsed = find_final_answer(action)
+         if parsed is not None:
+             action = parsed
++        # Preserve the complete WebShop command after native FINAL termination.
++        submitted = re.search(r'^\s*FINAL\((.*)\)\s*$', last_root_reply or '', re.MULTILINE)
++        if submitted is not None and find_final_answer(last_root_reply or '') is not None:
++            action = submitted.group(1).strip()
+         return {'action': action, 'thought_suffix': ''}, {'method': 'rlm', 'submitted': action}
+--- before/adapted/run.py
++++ webshop/adapted/run.py
+@@ -9,20 +9,20 @@
+ import shutil
+ import time
+ from adapter import HERE, ROOT, PREFIXES, ModelClient, run_episode, verify_upstream, write
+-from common import METHODS, load_config, read_task, initial_observation, run_session, verify_frozen_baseline
++from common import METHODS, load_config, initial_observation
++import sys
++sys.path.insert(0, str(ROOT))
+ 
+ 
+-def load_environment_class(environments, name):
+-    return environments.get_environment(name) if hasattr(environments, 'get_environment') else getattr(environments, name)
+-
+-
+-def resolve_selection(game_file=None, selection_file=None, case=None):
+-    if bool(game_file) == bool(selection_file):
+-        raise ValueError('Choose exactly one game-file or selection-file')
+-    if game_file:
++def resolve_selection(session=None, selection_file=None, case=None):
++    if (session is not None) == bool(selection_file):
++        raise ValueError('Choose exactly one session or selection-file')
++    if session is not None:
+         if case is not None:
+             raise ValueError('case requires selection-file')
+-        return str(game_file), None
++        if session < 0:
++            raise ValueError('session must be nonnegative')
++        return session
+     if case is None:
+         raise ValueError('selection-file requires an explicit case number')
+     value = json.loads(Path(selection_file).read_text(encoding='utf-8'))
+@@ -30,14 +30,14 @@
+     if len(matches) != 1:
+         raise ValueError('Case must occur exactly once in selection file')
+     row = matches[0]
+-    return row['game_file'], row['game_sha256']
++    return row['session']
+ 
+ 
+ def main():
+     parser = argparse.ArgumentParser(description=__doc__)
+     parser.add_argument('--method', choices=METHODS, required=True)
+-    parser.add_argument('--game-file', help='Exact path of one existing ALFWorld game')
+-    parser.add_argument('--selection-file', help='Saved fixed task manifest, such as the DAG five-case selection.json')
++    parser.add_argument('--session', type=int, help='Exact WebShop instruction/session ID')
++    parser.add_argument('--selection-file', help='Saved WebShop manifest with cases containing case and session')
+     parser.add_argument('--case', type=int, help='Exact case number in selection-file; no implicit batch')
+     parser.add_argument('--execute', action='store_true', help='Explicitly initialize environment and call model')
+     args = parser.parse_args()
+@@ -45,62 +45,47 @@
+         print('Offline only. No environment or model initialized. Use preview.py for prompts.')
+         return
+     try:
+-        requested_game, expected_sha = resolve_selection(args.game_file, args.selection_file, args.case)
++        session = resolve_selection(args.session, args.selection_file, args.case)
+     except ValueError as exc:
+         parser.error(str(exc))
+     verify_upstream()
+-    verify_frozen_baseline()
+     config = load_config()
+     output = HERE / 'runs' / (args.method + '_' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ'))
+     output.mkdir(parents=True, exist_ok=False)
+     write(output / 'config.json', config)
+-    write(output / 'task_selection.json', {'requested_game_file': requested_game, 'expected_sha256': expected_sha,
++    write(output / 'task_selection.json', {'session': session,
+           'selection_file': args.selection_file, 'case': args.case, 'method': args.method})
+     for file in HERE.iterdir():
+         if file.suffix in {'.py', '.json', '.md'}:
+             shutil.copyfile(file, output / file.name)
+     shutil.copytree(HERE / 'prompts', output / 'prompts')
+-    if args.method in ('rlm', 'llmcompiler'):
+-        shutil.copytree(HERE / 'branch_support', output / 'branch_support',
+-                        ignore=shutil.ignore_patterns('__pycache__'))
+-    shutil.copyfile(ROOT / 'upstream_manifest.json', output / 'upstream_manifest.json')
+-    shutil.copyfile(ROOT / 'manifest.json', output / 'frozen_baseline_manifest.json')
+-    write(output / 'prompt_source.json', {'path': str(ROOT / 'upstream/ReAct/prompts/alfworld_3prompts.json'),
+-          'sha256': hashlib.sha256((ROOT / 'upstream/ReAct/prompts/alfworld_3prompts.json').read_bytes()).hexdigest()})
++    shutil.copytree(HERE / 'branch_support', output / 'branch_support',
++                    ignore=shutil.ignore_patterns('__pycache__'))
++    for name in ('sources.json', 'environment.py', 'task_examples.json'):
++        shutil.copyfile(ROOT / name, output / name)
++    write(output / 'prompt_source.json', {'path': str(ROOT / 'task_examples.json'),
++          'sha256': hashlib.sha256((ROOT / 'task_examples.json').read_bytes()).hexdigest()})
+     if args.method == 'voting':
+         from upstream_voting import source_function, SOURCE_SHA256, COMMIT
+         (output / 'upstream_action_selection.py').write_bytes(source_function().encode('utf-8'))
+         write(output / 'voting_source.json', {'commit': COMMIT, 'file_sha256': SOURCE_SHA256,
+-              'function': 'action_selection', 'transformation': 'expandtabs(8) indentation only',
+-              'source': 'upstream/SoftSC/run_alfworld.py'})
++              'function': 'action_selection', 'transformation': 'expandtabs(8); removed source command normalization',
++              'source': 'upstream/action_selection.py'})
+     env, model = None, None
+     started = time.perf_counter()
+-    result = {'method': args.method, 'success': False, 'status': 'failed', 'model_calls': 0,
++    result = {'method': args.method, 'success': False, 'score': 0.0, 'status': 'failed', 'model_calls': 0,
+               'environment_calls': 0, 'usage': {'prompt_tokens': 0, 'completion_tokens': 0, 'total_tokens': 0}}
+     result.update(real_environment_calls=0, exploration_environment_calls=0, replay_environment_calls=0)
+     try:
+-        # Initialization errors are recorded in the same independent run directory.
+-        import yaml
+-        import alfworld.agents.environment as environments
+-        env_config = yaml.safe_load((ROOT / 'upstream/ReAct/base_config.yaml').read_text(encoding='utf-8'))
+-        if args.method in ('rlm', 'llmcompiler'):
+-            from branch_support.session import record_environment
+-            record_environment(output, env_config)
+-        cls = load_environment_class(environments, env_config['env']['type'])
+-        factory = cls(env_config, train_eval=config['split'])
+-        game, task_type = read_task(factory, requested_game)
+-        actual_sha = hashlib.sha256(game.read_bytes()).hexdigest()
+-        if expected_sha is not None and expected_sha != actual_sha:
+-            raise ValueError('Game differs from frozen selection hash')
+-        factory.num_games = 1
+-        write(output / 'task_selection.json', {'game_file': str(game), 'game_sha256': actual_sha,
+-              'task_type': task_type, 'method': args.method, 'selection_file': args.selection_file, 'case': args.case})
+-        env = factory.init_env(batch_size=1)
++        from branch_support.exploration import ProcessEnv, webshop_factory
++        env = ProcessEnv(config['webshop_url'], session)
++        task_type = 'webshop'
+         obs, info = env.reset()
+         initial = initial_observation(obs)
+         write(output / 'initial_observation.json', {'observation': initial})
+         if args.method in ('rlm', 'llmcompiler'):
+-            from branch_support.session import verify_selected_initial
++            from branch_support.session import record_environment, verify_selected_initial
++            record_environment(output, {'url': config['webshop_url'], 'session': session})
+             write(output / 'initial_observation_check.json', verify_selected_initial(args.selection_file, args.case, initial))
+         key = os.environ.get(config['key_env']) or getpass.getpass('Paratera API key: ')
+         if args.method in ('react', 'voting'):
+@@ -108,7 +93,6 @@
+             result = run_episode(env, model, args.method, task_type, initial, config, output)
+         else:
+             from branch_support.session import BranchClient, run_native_episode
+-            from branch_support.exploration import alfworld_factory
+             model = BranchClient(config, args.method, key, output)
+             if args.method == 'rlm':
+                 from rlm_method import RLMStrategy as Strategy
+@@ -116,7 +100,7 @@
+                 from compiler_method import CompilerStrategy as Strategy
+             strategy = Strategy(model, config, output)
+             result = run_native_episode(env, strategy, model, args.method, task_type, initial, config, output,
+-                exploration_factory=alfworld_factory(cls, env_config, config['split'], str(game)))
++                exploration_factory=webshop_factory(config['webshop_url'], session))
+     except Exception as exc:
+         result.update(status='success' if result['success'] else 'failed', error_type=type(exc).__name__,
+                       model_calls=getattr(model, 'count', 0))
+--- before/adapted/upstream_voting.py
++++ webshop/adapted/upstream_voting.py
+@@ -4,8 +4,8 @@
+ from pathlib import Path
+ from types import SimpleNamespace
+ 
+-SOURCE = Path(__file__).resolve().parent.parent / 'upstream/SoftSC/run_alfworld.py'
+-SOURCE_SHA256 = '592fbb16d4b5a3c84e107f18385b569e0978a9ea14f1177825882e25359b62c5'
++SOURCE = Path(__file__).resolve().parent.parent / 'upstream/action_selection.py'
++SOURCE_SHA256 = 'ed66a62339a0d56305fcc662a2cc2471aac2d9d985bb08926719a52843b69949'
+ COMMIT = '8c0e67d7ff71d45af5ee5ba98437a7294fe87b2e'
+ 
+ 
+@@ -15,7 +15,7 @@
+         raise ValueError('Pinned upstream voting source changed')
+     text = raw.decode('utf-8')
+     # Original file mixes tabs/spaces; expand indentation only, not its logic.
+-    return text[text.index('def action_selection('):text.index('def alfworld_run(')].expandtabs(8)
++    return text
+ 
+ 
+ @lru_cache(maxsize=1)
+@@ -45,5 +45,5 @@
+     return {'action': action, 'thought_suffix': suffix}, {
+         'initial_candidates': list(actions), 'selected': action,
+         'thought_suffix': suffix, 'lookahead': lookahead,
+-        'selection_implementation': 'upstream/SoftSC/run_alfworld.py:action_selection',
++        'selection_implementation': 'upstream/action_selection.py:action_selection',
+         'upstream_commit': COMMIT, 'upstream_source_sha256': SOURCE_SHA256}
+--- before/dag_adapted/adapter.py
++++ webshop/dag_adapted/adapter.py
+@@ -1,4 +1,4 @@
+-"""ALFWorld bridge for the frozen question-handoff DAG; no I/O on import."""
++"""WebShop bridge for the frozen question-handoff DAG; no I/O on import."""
+ from copy import deepcopy
+ import importlib.util
+ import json
+@@ -13,6 +13,9 @@
+ from exploration import Exploration
+ 
+ HERE = Path(__file__).resolve().parent
++_budget_spec = importlib.util.spec_from_file_location('webshop_shared_budget', HERE.parent / 'adapted/common.py')
++_budget_module = importlib.util.module_from_spec(_budget_spec)
++_budget_spec.loader.exec_module(_budget_module)
+ 
+ 
+ def write(path, value):
+@@ -37,6 +40,7 @@
+         if config['base_url'] != 'https://llmapi.paratera.com/v1' or not key:
+             raise ValueError('Expected configured Paratera endpoint and credential')
+         self.config, self.key, self.output = config, key, Path(output)
++        self.method = 'dag'
+         self.count, self.lock = 0, RLock()
+         self.fatal = None
+         self.records = []
+@@ -50,9 +54,9 @@
+                 raise BudgetExceeded('Global model-call budget exhausted')
+             self.count += 1
+             number = self.count
+-        payload = {k: deepcopy(self.config[k]) for k in ('model', 'thinking', 'max_tokens')}
+-        payload.update(temperature=self.config['react']['temperature'], top_p=self.config['react']['top_p'],
+-                       messages=deepcopy(messages), **tool_call_options(tools))
++            payload = {k: deepcopy(self.config[k]) for k in ('model', 'thinking', 'max_tokens')}
++            payload.update(temperature=self.config['react']['temperature'], top_p=self.config['react']['top_p'],
++                           messages=_budget_module.budget_messages(self, messages), **tool_call_options(tools))
+         request = urllib.request.Request(self.config['base_url'] + '/chat/completions',
+             data=json.dumps(payload).encode('utf-8'), headers={
+                 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + self.key})
+@@ -93,10 +97,10 @@
+ 
+ def environment_tools():
+     return [function_tool('observe', 'Read the latest public observation and recorded actions, without advancing the environment.', {}, []),
+-            function_tool('act', 'Execute one command in the REAL task environment against its current revision. Serialized per action.',
++            function_tool('act', 'Finalizer only: execute one command in the REAL task environment against its current revision. Serialized per action. Search-results pagination actions click[Next >] and click[< Prev] are unavailable.',
+                 {'command': {'type': 'string'}, 'expected_revision': {'type': 'integer', 'minimum': 0}},
+                 ['command', 'expected_revision']),
+-            function_tool('explore', 'Try one command in your own exploration copy. First call automatically copies the current real state; later calls continue that copy. Never changes the real environment. Copy replay counts against the shared budget.',
++            function_tool('explore', 'Try one command in your own exploration copy. First call automatically copies the current real state; later calls continue that copy. Never changes the real environment.',
+                 {'command': {'type': 'string'}}, ['command'])]
+ 
+ 
+@@ -105,6 +109,7 @@
+         self.env, self.config, self.output = env, config, Path(output)
+         self.observation, self.revision, self.owner = observation, 0, None
+         self.won, self.done, self.calls = False, False, 0
++        self.score = 0.0
+         self.records, self.last_seen, self.lock = [], {}, RLock()
+         self.task_examples = task_examples(task_type)
+         self.initial_observation = observation
+@@ -117,7 +122,7 @@
+         if not isinstance(command, str) or not command.strip() or '\n' in command or command.startswith('think:'):
+             return None
+         import re
+-        return re.sub(r'^put (.+?) (?:in/on|into|in|on) (.+)$', r'move \1 to \2', command)
++        return command.strip() if re.fullmatch(r'(?:search|click)\[[^\r\n]+\]', command.strip()) else None
+ 
+     def reserve_exploration(self, counter):
+         with self.lock:
+@@ -130,7 +135,7 @@
+         with self.lock:
+             return {'environment': 'real', 'authoritative': True,
+                     'state_revision': self.revision, 'execution_owner': self.owner,
+-                    'latest_observation': self.observation, 'won': self.won, 'done': self.done}
++                    'latest_observation': self.observation, 'won': self.won, 'done': self.done, 'score': self.score}
+ 
+     def for_node(self, node, name, args):
+         with self.lock:
+@@ -139,6 +144,8 @@
+             model_error = getattr(getattr(self, 'complete', None), 'fatal', None)
+             if model_error is not None:
+                 raise model_error
++        if (name in ('observe', 'act') and node != 'finalizer') or (name == 'explore' and node == 'finalizer'):
++            return {**self.public_state(), 'executed': False, 'error': 'tool_not_available_for_role'}
+         if name == 'explore':
+             try:
+                 return self.exploration.for_node(node, name, args)
+@@ -170,6 +177,7 @@
+                 obs, reward, done, info = self.env.step([command])
+                 self.revision += 1
+                 self.observation, self.won, self.done = obs[0], bool(info['won'][0]), bool(done[0])
++                self.score = float(reward[0]) if self.done else 0.0
+                 record = {'environment': 'real', 'authoritative': True,
+                           'node': node, 'command': command, 'state_revision': self.revision,
+                           'observation': self.observation, 'reward': reward[0], 'won': self.won, 'done': self.done}
+@@ -192,6 +200,7 @@
+ def run_episode(env, complete, task_type, initial_observation, config, output, exploration_factory=None):
+     world = World(env, initial_observation, task_type, config, output, exploration_factory)
+     world.complete = complete
++    complete.world = world
+     module = build(environment_tools(), world)
+     trace = []
+     graph = config['dag']
+@@ -206,7 +215,7 @@
+         result.update(status='success' if world.won else 'failed', error_type=type(exc).__name__)
+     finally:
+         world.exploration.close()
+-    result.update(success=world.won, real_environment_calls=world.calls,
++    result.update(success=world.won, score=world.score, real_environment_calls=world.calls,
+                   exploration_environment_calls=world.exploration_calls, replay_environment_calls=world.replay_calls,
+                   environment_calls=world.calls + world.exploration_calls + world.replay_calls,
+                   model_calls=getattr(complete, 'count', None),
+--- before/dag_adapted/examples.py
++++ webshop/dag_adapted/examples.py
+@@ -1,36 +1,20 @@
+-"""Two source tasks, rendered as compact parallel exploration and real execution."""
++"""Shared source task, rendered as private investigation and evidence review."""
+ import json
+ import re
+ from pathlib import Path
+ 
+ HERE = Path(__file__).resolve().parent
+-PROMPTS = HERE.parent / 'upstream/ReAct/prompts/alfworld_3prompts.json'
+-PREFIXES = {'pick_and_place': 'put', 'pick_clean_then_place': 'clean',
+-            'pick_heat_then_place': 'heat', 'pick_cool_then_place': 'cool',
+-            'look_at_obj': 'examine', 'pick_two_obj': 'puttwo'}
+-
+-# One-based source indices for a direct real route. heat_1 retains the fridge
+-# opening required by its later source feedback. Original source is preserved.
+-REAL_ROUTES = {
+-    'put_1': [9, 10, 11, 12], 'put_0': [2, 3, 4, 5, 6],
+-    'clean_1': [9, 10, 11, 12, 13, 14], 'clean_0': [3, 4, 5, 6, 7, 8],
+-    'heat_1': list(range(1, 9)), 'heat_0': [4, 5, 6, 7, 8, 9],
+-    'cool_1': list(range(14, 21)), 'cool_0': list(range(1, 6)),
+-    'examine_1': [7, 8, 9, 10, 11], 'examine_0': [9, 10, 13, 14],
+-    'puttwo_1': list(range(1, 9)), 'puttwo_0': list(range(5, 13))}
+-DESTINATIONS = {'put': 'sidetable 1', 'clean': 'sinkbasin 1',
+-                'heat': 'microwave 1', 'cool': 'fridge 1',
+-                'examine': 'dresser 1', 'puttwo': 'sofa 1'}
+-SPECIAL_DESTINATIONS = {'put_0': 'toilet 1', 'examine_0': 'sidetable 2', 'puttwo_0': 'dresser 1'}
++PROMPTS = HERE.parent / 'task_examples.json'
++PREFIXES = {'webshop': 'webshop'}
+ 
+ 
+ def source_steps(raw):
+-    parts = re.split(r'^> ', raw, flags=re.M)
++    parts = re.split(r'^Action: ', raw, flags=re.M)
+     steps = []
+     for part in parts[1:]:
+         command, _, observation = part.partition('\n')
+-        if not command.startswith('think:'):
+-            steps.append((command.strip(), observation.strip()))
++        if not command.startswith('think['):
++            steps.append((command.strip(), re.sub(r'^Observation: ?', '', observation.strip())))
+     return parts[0].strip(), steps
+ 
+ 
+@@ -41,42 +25,27 @@
+ def demonstrations(task_type):
+     source = json.loads(PROMPTS.read_text(encoding='utf-8'))
+     result = []
+-    prefix = PREFIXES[task_type]
+-    for index in (1, 0):
+-        suffix = f'{prefix}_{index}'
+-        key = 'react_' + suffix
++    for index in (0,):
++        key = 'webshop_0'
+         initial, steps = source_steps(source[key])
+-        goal = initial.split('Your task is to: ', 1)[1].splitlines()[0]
+-        take = next(i for i, (command, _) in enumerate(steps) if command.startswith('take '))
+-        destination = SPECIAL_DESTINATIONS.get(suffix, DESTINATIONS[prefix])
+-        target = next(i for i, (command, _) in enumerate(steps) if command == 'go to ' + destination)
+-        destination_steps = [steps[target]]
+-        if target + 1 < len(steps) and steps[target + 1][0] == 'open ' + destination:
+-            destination_steps.append(steps[target + 1])
+-        object_name = re.sub(r' \d+$', '', steps[take][0].split(' from ', 1)[0][5:])
++        goal = initial.split('Instruction:', 1)[1].split('[Search]', 1)[0].strip()
++        listing_steps, item_steps = steps[:1], steps[:2]
+         def trial(pairs):
+             return [{**call('explore', command=command), 'returned_observation': observation}
+                     for command, observation in pairs]
+-        real = [{**call('act', command=steps[i - 1][0], expected_revision=revision),
+-                 'returned_observation': steps[i - 1][1]}
+-                for revision, i in enumerate(REAL_ROUTES[suffix])]
+         result.append({'key': key, 'initial_observation': initial, 'original_goal': goal,
+             'A': [call('read_dag'), call('spawn', nodes=[
+-                {'question': f'For the goal "{goal}", which route finds {object_name}? Investigate with explore only and report the observations?', 'sources': ['A']},
+-                {'question': f'For the goal "{goal}", what does exploring {destination} establish about the remaining goal steps? Use explore only, then spawn a new execution node with B and C as sources?', 'sources': ['A']}])],
+-            'B_private_copy': trial(steps[:take]) + [call('yield', answer=steps[take - 1][1])],
+-            'C_private_copy': trial(destination_steps) + [call('read_dag'), call('spawn',
+-                answer=destination_steps[-1][1], nodes=[{
+-                    'question': f'For the goal "{goal}", after reading B and C records and checking the real state, which real actions should you execute? Choose and execute them yourself; private-copy possession does not transfer?',
++                {'question': f'For the goal "{goal}", what do the search results establish about item titles and prices? Investigate with explore only and report the observations?', 'sources': ['A']},
++                {'question': f'For the goal "{goal}", what does inspecting the candidate item establish about its available options? Use explore only, then spawn a review node with B and C as sources?', 'sources': ['A']}])],
++            'B_private_copy': trial(listing_steps) + [call('yield', answer=listing_steps[-1][1])],
++            'C_private_copy': trial(item_steps) + [call('read_dag'), call('spawn',
++                answer=item_steps[-1][1], nodes=[{
++                    'question': f'For the goal "{goal}", do the B and C observations support every required product attribute, option and price condition, and what remains unverified? Investigate any gap with explore and report the evidence?',
+                     'sources': ['B', 'C']}])],
+-            'D_real_execution': [call('read_dag', node_ids=['B', 'C']), call('observe')] + real + [
+-                call('yield', answer='Real action feedback is recorded; task completion is determined by the real environment.')]})
++            'D_evidence_review': [call('read_dag', node_ids=['B', 'C']),
++                call('yield', answer='B records the listing title stating Sensitive Skin and price $10.99; C records bright citrus and 3 ounce (pack of 1) options in its private copy. These observations support the requested attributes, options and price. Private selections do not transfer to the real environment.')]})
+     return result
+ 
+ 
+ def task_examples(task_type):
+-    return ('Two same-type source tasks rendered for this DAG. Each list entry is a separate tool turn; '
+-            'B and C explore concurrently in private copies from real revision 0. C spawns D; D reads both records and acts in the real environment. '
+-            'This is an authored protocol demonstration, not an actual parallel-run log. '
+-            'Action feedback is taken from the source demonstrations; no won flags are invented.\n'
+-            + json.dumps(demonstrations(task_type), ensure_ascii=False, separators=(',', ':')))
++    return json.dumps(demonstrations(task_type), ensure_ascii=False, separators=(',', ':'))
+--- before/dag_adapted/exploration.py
++++ webshop/dag_adapted/exploration.py
+@@ -8,7 +8,7 @@
+ 
+ 
+ def initial_text(text):
+-    return '\n'.join(text.split('\n\n')[1:]) if '\n\n' in text else text
++    return text
+ 
+ 
+ class Exploration:
+@@ -36,6 +36,9 @@
+         if command is None:
+             return {'environment': 'exploration', 'authoritative': False,
+                     'executed': False, 'error': 'one_environment_command_required'}
++        if command == 'click[Buy Now]':
++            return {'environment': 'exploration', 'authoritative': False,
++                    'executed': False, 'error': 'private_purchase_forbidden'}
+         with self.lock:
+             node_lock = self.locks.setdefault(node, RLock())
+         # Different node environments never share this lock.
+@@ -128,90 +131,37 @@
+             branch['env'].close()
+ 
+ 
+-def _serve_alfworld(connection, cls, env_config, split, game):
+-    """ALFWorld/TextWorld parser globals are isolated per process, not per thread."""
+-    import contextlib
+-    import os
+-    env = None
+-    try:
+-        # Environment constructors print dataset progress; protocol travels via Pipe.
+-        with open(os.devnull, 'w') as quiet, contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet):
+-            factory = cls(deepcopy(env_config), train_eval=split)
+-            factory.game_files = [game]
+-            factory.num_games = 1
+-            env = factory.init_env(batch_size=1)
+-            connection.send(('ok', None))
+-            while True:
+-                name, arguments = connection.recv()
+-                if name == 'close':
+-                    break
+-                if name not in {'reset', 'step'}:
+-                    raise ValueError('Unknown environment operation')
+-                result = getattr(env, name)(*arguments)
+-                connection.send(('ok', result))
+-    except Exception as exc:
+-        import traceback
+-        connection.send(('error', type(exc).__name__ + ': ' + str(exc) + '\n' + traceback.format_exc()))
+-    finally:
+-        if env is not None:
+-            env.close()
+-        connection.close()
++class ProcessEnv:
++    """Batch interface over the existing WebShop environment; independent page state."""
++    def __init__(self, url, session):
++        import environment
++        environment.WEBSHOP_URL = url
++        self.env = environment.webshopEnv()
++        if type(session) is not int or session < 0:
++            raise ValueError('Expected a nonnegative WebShop instruction ID')
++        self.session = f'fixed_{session}'
++
++    def reset(self):
++        observation, _, _ = self.env.step(self.session, 'reset')
++        return [observation], {'won': [False]}
++
++    def step(self, actions):
++        if len(actions) != 1:
++            raise ValueError('Expected one WebShop action')
++        previous = deepcopy(self.env.sessions)
++        try:
++            observation, reward, done = self.env.step(self.session, actions[0])
++        except AssertionError:
++            self.env.sessions = previous
++            observation, reward, done = 'Invalid action!', 0.0, False
++        return [observation], [reward], [done], {'won': [done and reward == 1.0]}
++
++    def close(self):
++        self.env.sessions.clear()
+ 
+ 
+-class ProcessEnv:
+-    """One simulator per spawned process; no parser state shared across branches."""
+-    def __init__(self, cls, env_config, split, game):
+-        import multiprocessing
+-        context = multiprocessing.get_context('spawn')
+-        self.connection, child = context.Pipe()
+-        self.process = context.Process(target=_serve_alfworld,
+-            args=(child, cls, env_config, split, game))
+-        self.process.start()
+-        child.close()
+-        self.closed = False
+-        try:
+-            self.receive()
+-        except Exception:
+-            self.close()
+-            raise
+-
+-    def receive(self):
+-        if not self.connection.poll(90):
+-            raise TimeoutError('Exploration environment response timed out')
+-        status, value = self.connection.recv()
+-        if status != 'ok':
+-            raise RuntimeError(value)
+-        return value
+-
+-    def reset(self):
+-        self.connection.send(('reset', ()))
+-        return self.receive()
+-
+-    def step(self, actions):
+-        self.connection.send(('step', (actions,)))
+-        return self.receive()
+-
+-    def close(self):
+-        if self.closed:
+-            return
+-        self.closed = True
+-        try:
+-            if self.process.is_alive():
+-                self.connection.send(('close', ()))
+-                self.process.join(5)
+-                if self.process.is_alive():
+-                    self.process.terminate()
+-                    self.process.join(5)
+-        except (OSError, EOFError, BrokenPipeError):
+-            if self.process.is_alive():
+-                self.process.terminate()
+-                self.process.join(5)
+-        finally:
+-            self.connection.close()
+-
+-
+-def alfworld_factory(cls, env_config, split, game):
+-    """Independent single-game simulators; all branches use process isolation."""
++def webshop_factory(url, session):
++    """Copies use the same instruction ID with independent navigation state."""
+     def create():
+-        return ProcessEnv(cls, env_config, split, game)
++        return ProcessEnv(url, session)
+     return create
+--- before/dag_adapted/preview.py
++++ webshop/dag_adapted/preview.py
+@@ -1,22 +1,31 @@
+ """Offline prompt rendering only; no model or environment initialization."""
+ import argparse
+ import json
+-from adapter import HERE, configuration
++from types import SimpleNamespace
++from threading import RLock
++from adapter import HERE, configuration, _budget_module
+ from examples import PREFIXES, demonstrations, task_examples
+ from core.prompts import WORKER_INIT_PROMPT, WORKER_PROMPT, SUMMARY_PROMPT, FINALIZER_INIT_PROMPT, FINALIZER_PROMPT
+ 
+ 
+ def main():
+     parser = argparse.ArgumentParser(description=__doc__)
+-    parser.add_argument('--task-type', choices=PREFIXES, default='pick_and_place')
++    parser.add_argument('--task-type', choices=PREFIXES, default='webshop')
+     args = parser.parse_args()
+     config = configuration()
+-    init = WORKER_INIT_PROMPT.replace('{context_metadata}', '').replace('{max_nodes}', str(config['dag']['max_nodes'])).replace('{initial_child_budget}', str(config['dag']['max_nodes'] - 1)).replace('{task_examples}', task_examples(args.task_type))
++    budget = SimpleNamespace(config=config, method='dag', count=1,
++        world=SimpleNamespace(lock=RLock(), calls=0, exploration_calls=0, replay_calls=0,
++                              budget_nodes_remaining=lambda: config['dag']['max_nodes'] - 1))
++    init = WORKER_INIT_PROMPT.replace('{context_metadata}', '').replace('{task_examples}', task_examples(args.task_type))
+     target = HERE / 'prompt_preview'
+     target.mkdir(exist_ok=True)
+     for name, text in [('worker_initialization.txt', init), ('worker_operation.txt', WORKER_PROMPT),
+                        ('summary.txt', SUMMARY_PROMPT), ('finalizer_initialization.txt', FINALIZER_INIT_PROMPT),
+                        ('finalizer_operation.txt', FINALIZER_PROMPT)]:
++        if name in ('worker_operation.txt', 'finalizer_operation.txt'):
++            context = {'node': 'A'} if name == 'worker_operation.txt' else {'finalizer_round': 1}
++            text = _budget_module.budget_messages(budget, [
++                {'role': 'system', 'content': text}, {'role': 'user', 'content': json.dumps(context)}])[0]['content']
+         (target / name).write_text(text, encoding='utf-8')
+     print(json.dumps({'mode': 'offline_preview', 'example_keys': [d['key'] for d in demonstrations(args.task_type)], 'directory': str(target)}))
+ 
+--- before/dag_adapted/run.py
++++ webshop/dag_adapted/run.py
+@@ -1,4 +1,4 @@
+-"""Single explicit task only. Default is offline and does not import ALFWorld."""
++"""Single explicit task only. Default is offline and does not import WebShop."""
+ import argparse
+ from datetime import datetime, timezone
+ import getpass
+@@ -8,39 +8,27 @@
+ import shutil
+ from adapter import HERE, Model, configuration, run_episode, write
+ from examples import PREFIXES
+-from exploration import alfworld_factory
++from exploration import ProcessEnv, webshop_factory
++import sys
++sys.path.insert(0, str(HERE.parent))
+ 
+ 
+ def main():
+     parser = argparse.ArgumentParser(description=__doc__)
+     parser.add_argument('--execute', action='store_true')
+-    parser.add_argument('--game-file')
++    parser.add_argument('--session', type=int)
+     args = parser.parse_args()
+     if not args.execute:
+         print('Offline only. No environment or model initialized.')
+         return
+-    if not args.game_file:
+-        parser.error('--execute requires exactly one explicit --game-file')
+-    import yaml
+-    import alfworld.agents.environment
++    if args.session is None or args.session < 0:
++        parser.error('--execute requires exactly one explicit --session')
+     config = configuration()
+-    env_config = yaml.safe_load((HERE.parent / 'upstream/ReAct/base_config.yaml').read_text(encoding='utf-8'))
+-    environments = alfworld.agents.environment
+-    cls = environments.get_environment(env_config['env']['type']) if hasattr(environments, 'get_environment') else getattr(environments, env_config['env']['type'])
+-    factory = cls(env_config, train_eval=config['split'])
+-    game = Path(args.game_file).resolve()
+-    matching = [p for p in factory.game_files if Path(p).resolve() == game]
+-    if len(matching) != 1:
+-        raise ValueError('Game must belong to configured split')
+-    task_type = next((k for k in PREFIXES if any(part.startswith(k) for part in game.parts)), None)
+-    if task_type is None:
+-        raise ValueError('Unknown task type')
+-    factory.game_files = matching
+-    factory.num_games = 1
++    task_type = 'webshop'
+     output = HERE / 'runs' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+     output.mkdir(parents=True, exist_ok=False)
+     write(output / 'config.json', config)
+-    write(output / 'selection.json', {'game_file': str(game), 'task_type': task_type})
++    write(output / 'selection.json', {'session': args.session, 'task_type': task_type})
+     shutil.copytree(HERE / 'core', output / 'source/core', ignore=shutil.ignore_patterns('__pycache__'))
+     for file in HERE.iterdir():
+         if file.is_file() and file.suffix in {'.py', '.json', '.md', '.diff'}:
+@@ -48,15 +36,18 @@
+             target.parent.mkdir(parents=True, exist_ok=True)
+             shutil.copyfile(file, target)
+     shutil.copyfile(HERE.parent / 'adapted/config.json', output / 'source/shared_config.json')
+-    shutil.copyfile(HERE.parent / 'upstream/ReAct/prompts/alfworld_3prompts.json', output / 'source/task_examples.json')
++    shutil.copyfile(HERE.parent / 'adapted/common.py', output / 'source/shared_common.py')
++    shutil.copyfile(HERE.parent / 'task_examples.json', output / 'source/task_examples.json')
++    for name in ('environment.py', 'sources.json'):
++        shutil.copyfile(HERE.parent / name, output / 'source' / name)
+     key = os.environ.get(config['key_env']) or getpass.getpass('Paratera API key: ')
+     complete = Model(config, key, output)
+-    env = factory.init_env(batch_size=1)
++    env = ProcessEnv(config['webshop_url'], args.session)
+     try:
+         obs, _ = env.reset()
+-        initial = '\n'.join(obs[0].split('\n\n')[1:]) if '\n\n' in obs[0] else obs[0]
++        initial = obs[0]
+         print(json.dumps(run_episode(env, complete, task_type, initial, config, output,
+-            exploration_factory=alfworld_factory(cls, env_config, config['split'], matching[0])), ensure_ascii=False))
++            exploration_factory=webshop_factory(config['webshop_url'], args.session)), ensure_ascii=False))
+     finally:
+         env.close()
+ 
+--- before/dag_adapted/core/prompts_en.md
++++ webshop/dag_adapted/core/prompts_en.md
+@@ -10,116 +10,97 @@
+ 
+ Trying to investigate the whole task in one node makes verification less precise and risks truncated context. Choose a narrow question; do not make your initial question answering or investigating the entire `original_task`.
+ 
+-Read the assigned question and existing findings, then investigate the question directly. With no assigned question or prior findings, first identify the observed locations, object-state uncertainties, and execution dependencies, then delegate focused questions. Otherwise, investigate your assigned question; synthesize the full answer only when explicitly assigned that phase. End at your phase boundary rather than continuing into the next phase.
++Read the assigned question and existing findings, then investigate the question directly. With no assigned question or prior findings, first identify the observed product listings, option uncertainties, and missing evidence, then delegate focused questions. Otherwise, investigate your assigned question; combine findings only within the assigned question. End at your phase boundary rather than continuing into the next phase.
+ 
+ Initialization data is supplied separately: `node`, `original_task`, `question`, `task`, `sources`, and `history`. Finding `item_id` values and original tool-result IDs cited by `evidence_refs` are system-assigned. Copy returned IDs rather than inventing them.
+ 
+-### Two same-type task demonstrations
++### Shared task demonstration
+ 
+ {task_examples}
+ 
+-The following protocol examples preserve separate cases for investigation, decomposition, handoff, conflict, independent judgments, review, ending, retrieval, and evidence checking. They illustrate operations, not extra task demonstrations.
+-
+-The following examples show a child question and its sources. In each question example, replace <complete original task> with the complete original household task from original_task, verbatim, without runtime metadata, then ask the concrete question. Supply them inside the nodes array of spawn. Replies use the supplied `content` and `actions` schema.
+-
+-Delegate real execution based on preceding observations:
+-```json
+-{"question":"According to the requirements of the original task \"<complete original task>\", which real actions are supported by the preceding observations? Check the current real state, execute those actions using act with the current expected_revision, and inspect the returned feedback?","sources":["A"]}
+-```
+-A single `spawn` may create at most the remaining node budget: the DAG allows {max_nodes} nodes in total, including existing nodes. When only A exists, up to {initial_child_budget} children can be created. Choose the number by scope and leave room for later subdivision or verification. Assign independent questions together; children start when their parent and declared sources are archived, without waiting for unrelated nodes. Each question must end in ?. The root must spawn before ending. It organizes the initial investigation rather than executing the whole household task.
+-
++
++Assign independent questions together; children start when their parent and declared sources are archived, without waiting for unrelated nodes. Each question must end in ?. The root must spawn before ending. It organizes the initial investigation rather than executing the whole shopping instruction.
+ 
+ 
+ ## 2. Worker operation
+ 
+ ### Investigation and answering the assigned question
+ 
+-The default workflow is: identify observed state and missing prerequisites, delegate focused investigation or execution, then combine the returned findings to decide and execute actions. Initial orientation identifies where to investigate; it does not establish the answer.
+-
+-The ALFWorld environment provides:
+-1. The initial room observation and original household goal, followed by actual action-result observations. The same two same-type demonstrations used by ReAct and Voting are supplied in DAG form during initialization.
+-2. `observe` to retrieve the latest public observation, chronological action records since your last observation, state revision, and current action-execution status; `act(command, expected_revision)` to submit one ALFWorld command against the revision you have inspected.
+-
+-Use `observe` to inspect existing public observations. It does not execute a new room command or reveal hidden object locations. Use `act` for actual exploration, movement, taking, placing, cleaning, heating, cooling, or using an object. Commands use the same ALFWorld syntax demonstrated in the two examples.
+-
+-There is one real task environment, changed only by act. With explore(command), different nodes can explore concurrently; copies never follow later real actions or transfer their states back. On this node's first call, it automatically creates a private copy from the current real state; later calls continue that copy. Results identify environment, branch_id, base_real_revision, and local state_revision. Historical observations remain evidence of their own environment and revision. Copy replay and exploration steps count against the shared environment budget.
+-
+-Return a JSON object with `content` and `actions`. `actions` is a nonempty array of objects containing `tool` and its exact `arguments`. A reply may request at most one act or explore, without other actions; `spawn` or `yield` must be the only action in its reply. The supplied response schema defines available tools and arguments. Use `observe` for real public state, `act` for real actions, `explore` for private trials, and `spawn` for DAG delegation.
++The default workflow is: identify observed state and missing evidence, delegate focused private investigations, then combine the returned findings to answer the assigned question. Initial orientation identifies where to investigate; it does not establish the answer.
++
++Investigate product attributes, options, and prices in private copies and return the supporting observations for review. Use the product detail page as the definitive source of product information.
++
++Only call search[...] on the initial search page; otherwise call click[Back to Search] first. Repeating the same search does not provide new information. Search-results pagination actions click[Next >] and click[< Prev] are unavailable.
++
++Use the supplied response schema. A reply may request at most one explore, without other actions; `spawn` or `yield` must be the only action in its reply.
+ 
+ Assess only observations already returned before this reply, not results of actions you are now requesting. Inspect those results after they arrive.
+ 
+-Before `act`, supply the latest inspected state_revision as expected_revision. Only one real environment action executes at a time: the lock covers that action and its state update, then releases immediately; it is not held until the node ends. Exploration copies have separate locks and can execute concurrently. Other nodes can then act, but a stale revision is rejected without execution. Read the returned current state and decide again; never automatically retry against a new revision. Finalizer remains read-only and assigns execution to ordinary nodes.
+-
+-Private exploration example (first call automatically creates the copy; no setup tool is needed):
+-```json
+-{"content":"Try searching desk 2 in my private copy; this does not move the real agent.","actions":[{"tool":"explore","arguments":{"command":"go to desk 2"}}]}
+-```
+-
+-Current-state action example (revision and IDs are illustrative):
+-```json
+-{"content":"The returned observation shows apple 3 in garbagecan 1, and revision 4 is current.","actions":[{"tool":"act","arguments":{"command":"take apple 3 from garbagecan 1","expected_revision":4}}]}
+-```
+-
+-```json
+-{"content":"Inspect the latest public observation before deciding where to search for the apple.","actions":[{"tool":"observe","arguments":{}}]}
+-```
+ Once the question is answered, delegate through `spawn` or end through `yield`. You may also hand off or end when blocked, preserving the reason and uncertain conclusions.
+ 
++### explore: investigate in a private copy
++
++Use explore(command) to inspect items in a private copy. Copies provide observations only; they never change the real environment or follow later real actions. On this node's first call, it automatically creates a private copy from the current real state; later calls continue that copy. Results identify environment, branch_id, base_real_revision, and local state_revision. Historical observations remain evidence of their own environment and revision.
++
++```json
++{"content":"Search for the required deodorant in my private copy.","actions":[{"tool":"explore","arguments":{"command":"search[3 ounce bright citrus deodorant sensitive skin]"}}]}
++```
++
++```json
++{"content":"Open the candidate item within my assigned scope.","actions":[{"tool":"explore","arguments":{"command":"click[B078GWRC1J]"}}]}
++```
++
+ ### spawn: delegate subsequent work and permanently end this node
+ 
++Use spawn only to divide work within the current stage or, after completing this node's current stage, hand off the directly following step; do not skip intermediate stages and delegate later tasks prematurely.
++
+ Delegate independently investigable unknowns; knowing their answers is not a prerequisite for delegation. Before issuing spawn, you must **read the current DAG to confirm existing task assignments, do not delegate work that has already been assigned, and declare required source nodes.** Children start after their parent and sources are archived and do not return to this node. Supply only `question` and `sources` for each child; the runtime assigns IDs.
+ 
+-The following action objects belong inside the `actions` array.
+-
+-The runtime assigns the actual child IDs. Ordinary nodes never resume after `spawn`; the finalizer does. Use only the branches needed by the task. Answer your incoming question explicitly in answer before spawn or yield; state missing evidence if unresolved. The root may omit spawn.answer. Never append yield to spawn; a rejected mixed batch executes no actions.
++Ordinary nodes never resume after `spawn`; the finalizer does. Use only the branches needed by the task. Answer your incoming question explicitly in answer before spawn or yield; state missing evidence if unresolved. The root may omit spawn.answer. Never append yield to spawn; a rejected mixed batch executes no actions.
++
++Delegate verification based on preceding observations:
++```json
++{"tool":"spawn","arguments":{"nodes":[{"question":"According to the requirements of the original task \"i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars\", which product requirements are supported by the preceding observations, and what remains unverified? Use explore to inspect any missing evidence and report the feedback?","sources":["A"]}]}}
++```
+ 
+ Spawn parallel exploration of different search routes:
+ ```json
+-{"tool":"spawn","arguments":{"nodes":[{"question":"According to the requirements of the original task \"<complete original task>\", what does checking the drawer area with explore establish about the required objects? Your assigned area is the drawers; the other node checks desks and shelves. Record the commands and returned observations?","sources":["A"]},{"question":"According to the requirements of the original task \"<complete original task>\", what does checking the desk and shelf area with explore establish about the required objects? Your assigned area is desks and shelves; the other node checks drawers. After finding relevant objects in your area, read_dag and spawn a new execution node with the required exploration nodes as sources?","sources":["A"]}],"answer":"Delegate checking different places: one node checks drawers, the other checks desks and shelves."}}
+-```
+-Example: C finds a relevant object inside its assigned desk area, then reads the DAG and spawns a new node. B is assigned the drawer area. Each block is a separate turn.
+-C explores inside its assigned area:
+-```json
+-{"content":"Check desk 2 inside my assigned desk area.","actions":[{"tool":"explore","arguments":{"command":"go to desk 2"}}]}
+-```
+-The returned observation shows alarmclock 1 on desk 2. C then checks existing task assignments:
+-```json
+-{"content":"I found a relevant object in my assigned area. Read the current DAG before spawning.","actions":[{"tool":"read_dag","arguments":{}}]}
+-```
+-After reading the DAG, C spawns the next node with the required source nodes:
+-
+-```json
+-{"tool":"spawn","arguments":{"answer":"In my assigned desk area, explore found alarmclock 1 on desk 2. I read the DAG to confirm existing assignments before creating this execution node.","nodes":[{"question":"According to the requirements of the original task \"<complete original task>\", after reading B and C exploration records and observing the current real state, which real actions should you execute to obtain the required object and continue the task? Use act with the current real revision; possession in an exploration copy does not transfer to the real environment.","sources":["B","C"]}]}}
+-```
+-
+-A complete reply assigns the next-action question to multiple nodes:
+-```json
+-{"content":"Assign the next-action question to separate nodes.","actions":[{"tool":"spawn","arguments":{"nodes":[{"question":"According to the requirements of the original task \"<complete original task>\", which next ALFWorld action should be used based on the preceding observations, and why?","sources":["A"]},{"question":"According to the requirements of the original task \"<complete original task>\", which next ALFWorld action should be used based on the preceding observations, and why?","sources":["A"]}]}}]}
++{"tool":"spawn","arguments":{"nodes":[{"question":"According to the requirements of the original task \"i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars\", what does checking item titles and prices in the search results with explore establish about the required product attributes? Your scope is listing titles and prices; the other node checks item options. Record the commands and returned observations?","sources":["A"]},{"question":"According to the requirements of the original task \"i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars\", what does checking the candidate item options with explore establish about the required product attributes? Your scope is item options; the other node checks listing titles and prices. After finding relevant options on your item page, read_dag and spawn a review node with the required exploration nodes as sources?","sources":["A"]}],"answer":"Delegate separate checks: one node checks listing titles and prices, the other checks item options."}}
++```
++Hand off item inspection to evidence review:
++
++```json
++{"tool":"spawn","arguments":{"answer":"On my assigned item page, explore found bright citrus and 3 ounce (pack of 1) options. I read the DAG to confirm existing assignments before creating this review node.","nodes":[{"question":"According to the requirements of the original task \"i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars\", after reading B and C exploration records, are the scent, size, sensitive-skin requirement and price supported by evidence, and what remains unverified? Use explore for any missing check and report the observations?","sources":["B","C"]}]}}
++```
++
++Independent candidate judgments:
++```json
++{"content":"Assign the candidate-verification question to separate nodes.","actions":[{"tool":"spawn","arguments":{"nodes":[{"question":"According to the requirements of the original task \"i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars\", which candidate and options are supported by the preceding observations, and what evidence is still missing?","sources":["A"]},{"question":"According to the requirements of the original task \"i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars\", which candidate and options are supported by the preceding observations, and what evidence is still missing?","sources":["A"]}]}}]}
+ ```
+ 
+ Hand off unfinished or blocked work:
+ ```json
+-{"tool":"spawn","arguments":{"nodes":[{"question":"According to the requirements of the original task \"<complete original task>\", Which locations have actually been searched for the apple, which returned observations establish its location, and what remains unconfirmed?","sources":["B"]}],"answer":"The assigned question remains unresolved in the recorded environment observations; the following questions identify the missing evidence or action prerequisite."}}
++{"tool":"spawn","arguments":{"nodes":[{"question":"According to the requirements of the original task \"i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars\", Which candidate items have actually been inspected, which returned observations establish the required scent and size options, and what remains unconfirmed?","sources":["B"]}],"answer":"The assigned question remains unresolved in the recorded environment observations; the following questions identify the missing evidence or action prerequisite."}}
+ ```
+ State what is done, where progress stopped, and what is needed. Not found does not mean nonexistent.
+ 
+ ### yield: end this node directly
+ 
+-Use this when no further children are needed. The node will not resume; the runtime generates its summary automatically.
++Use this when no further children are needed.
+ 
+ Completed investigation:
+ ```json
+-{"content":"The relevant object location, action prerequisites, and supporting environment feedback have been recorded.","actions":[{"tool":"yield","arguments":{"answer":"The relevant object location, action prerequisites, and supporting environment feedback have been recorded."}}]}
++{"content":"The relevant item details, option prerequisites, and supporting environment feedback have been recorded.","actions":[{"tool":"yield","arguments":{"answer":"The relevant item details, option prerequisites, and supporting environment feedback have been recorded."}}]}
+ ```
+ Unable to continue with unresolved uncertainty:
+ ```json
+-{"content":"The required location has not been inspected in the available observations, so the object location is not established.","actions":[{"tool":"yield","arguments":{"answer":"The required location has not been inspected in the available observations, so the object location is not established."}}]}
++{"content":"The required item page has not been inspected in the available observations, so its options are not established.","actions":[{"tool":"yield","arguments":{"answer":"The required item page has not been inspected in the available observations, so its options are not established."}}]}
+ ```
+ Ending a node does not declare the question resolved or the overall task complete.
+ 
+ ### read_dag: inspect findings or complete records
+ 
+-Use read_dag to understand existing nodes' tasks and completion status. These action objects belong inside `actions`.
++Use read_dag to understand existing nodes' tasks and completion status.
+ 
+ Graph and all archived summaries:
+ ```json
+@@ -129,15 +110,19 @@
+ ```json
+ {"tool":"read_dag","arguments":{"node_ids":["B","D"]}}
+ ```
++```json
++{"content":"I found the requested options in my assigned item. Read the current DAG before spawning.","actions":[{"tool":"read_dag","arguments":{}}]}
++```
++
+ Complete interactions include replies, tool calls, and results. Previously expanded records of other nodes are represented by `trajectory_refs`; use their `node_ids` to read them when needed. Assess these readings only after results return.
+ 
+ ### Shared handoff rules
+ 
+ Finding states describe evidential support. Consider concrete evidence, node inferences, and unresolved issues together. Historical observations describe the state at that time; check the current environment when needed.
+ 
+-Ordinary nodes handle issues within their scope; the finalizer reviews unresolved issues affecting the answer.
+-
+-Trace the order of observations and executed actions, including possession and object-state changes, before judging the current state. If that connection is unchecked, report it as unresolved rather than infer it from a name or a failed search. Text alone does not end a node; use `spawn` or `yield`. If two attempts leave the same evidence gap, answer from recorded evidence with the remaining uncertainty rather than repeating the search.
++Ordinary nodes handle issues within their scope; the finalizer reviews unresolved issues affecting requirement verification.
++
++Trace the order of observations and executed actions, including item navigation and option changes, before judging the current state. If that connection is unchecked, report it as unresolved rather than infer it from a name or a failed search. Text alone does not end a node; use `spawn` or `yield`. If two attempts leave the same evidence gap, answer from recorded evidence with the remaining uncertainty rather than repeating the search.
+ 
+ ## 3. Automatic summary
+ 
+@@ -145,16 +130,18 @@
+ 
+ Return only a JSON object with `observations`. Each observation contains `observation`, `state`, and `evidence_refs`. Use `state: supported` only when the cited evidence supports the full statement; otherwise use `uncertain`.
+ 
+-Cite one or more original tool-result IDs from `available_observation_ids` in `evidence_refs`. Only those listed IDs are eligible; spawn, yield, and read_dag receipts are not original environment evidence. Put delegation progress and remaining work in the node's answer, rather than creating process-only findings. If a completed organizational question obtained no original evidence, observations may be empty. One result may support several findings. The runtime assigns finding IDs after validation. Include the relevant observation revision or action order in state-dependent findings. A later successful move does not erase an earlier true observation; distinguish historical observations from the current state. Preserve environment, branch ID, and base real revision in exploration findings. Success requires won from the real environment; a private copy winning does not complete the task.
++Cite one or more original tool-result IDs from `available_observation_ids` in `evidence_refs`. Only those listed IDs are eligible; spawn, yield, and read_dag receipts are not original environment evidence. Put delegation progress and remaining work in the node's answer, rather than creating process-only findings. If a completed organizational question obtained no original evidence, observations may be empty. One result may support several findings. The runtime assigns finding IDs after validation. Include the relevant observation revision or action order in state-dependent findings. A later option selection does not erase an earlier true observation; distinguish historical observations from the current state. Preserve environment, branch ID, and base real revision in exploration findings. Private option selections do not establish selections in the real environment.
+ 
+ Example (use IDs supplied in this run):
+ ```json
+-{"observations":[{"observation":"At the cited revision, the environment confirms that apple 3 was taken from garbagecan 1.","state":"supported","evidence_refs":["D:2:call_012_0"]}]}
++{"observations":[{"observation":"At the cited private-copy revision, the item page offers bright citrus and 3 ounce (pack of 1); real selections remain unverified.","state":"supported","evidence_refs":["C:1:call_012_0"]}]}
+ ```
+ 
+ ## 4. Finalizer initialization
+ 
+-You are the DAG finalizer, responsible for synthesizing investigations and judgments to answer `original_task`. You can inspect node records or arrange further investigation or judgment. You cannot execute environment commands. If goal conditions remain unfinished, spawn an ordinary node for the required execution or verification. The runtime alone grades success from the real environment won signal; exploration results are evidence, not real task completion.
++You are the DAG finalizer. Review the investigation evidence, verify the requirements of `original_task`, and execute the supported choice in the real environment. Ordinary nodes investigate only in private copies; only you can use observe and act. Delegate missing checks through spawn.
++
++WebShop is an interactive shopping task: search for products, inspect details, select options, and purchase a product according to the user's requirements. The more fully the purchased product satisfies the user's requirements, the higher the score. Use the product detail page as the definitive source of product information.
+ 
+ Base decisions on actual evidence, especially the latest verification evidence. A node's answer indicates its judgment, not proof of correctness or overall completion. Consider unresolved issues with affected conclusions, and explain conflicts when new evidence contradicts earlier judgments.
+ 
+@@ -162,19 +149,19 @@
+ 
+ ## 5. Finalizer operation
+ 
+-Review the findings, expand evidence when needed, arrange further work for unresolved questions, inspect the new results, then answer. Before deciding, identify the conditions required by the task, compare their supporting and conflicting evidence, and check the current state of the findings you rely on. Delegate missing checks or unresolved conflicts through `spawn`; use the nodes' actual answers and recommendations with their cited evidence.
+-
+-Use native `read_dag` and `spawn` tool calls. Each JSON example below contains only that function's arguments, without an extra `tool` or `arguments` wrapper.
++Review the findings, expand evidence when needed, arrange further work for unresolved questions, inspect the new results, then execute the verified choice and report the real result. Before deciding, identify the conditions required by the task, compare their supporting and conflicting evidence, and check the current state of the findings you rely on. Delegate missing checks or unresolved conflicts through `spawn`; use the nodes' actual answers and recommendations with their cited evidence.
++
++Use native `read_dag`, `spawn`, `observe`, and `act` tool calls. Each act must be the only action in its reply.
+ 
+ ### read_dag: inspect findings and their support
+ 
+ When summaries are insufficient or nodes disagree, inspect the relevant records.
+ 
+-Call `read_dag` for the graph and all archived summaries:
++Graph and all archived summaries:
+ ```json
+ {}
+ ```
+-Call `read_dag` for selected nodes' complete interactions:
++Selected nodes' complete interactions:
+ ```json
+ {"node_ids":["B","D"]}
+ ```
+@@ -182,30 +169,59 @@
+ 
+ ### spawn: ask nodes to investigate or answer
+ 
+-Call `spawn` separately from other tools. Supply only `question` and `sources` for each child; the runtime assigns IDs. Children start as dependencies become ready. You resume after all scheduled work finishes. In each question example, replace <complete original task> with the complete original household task from original_task, verbatim, without runtime metadata, then ask the concrete question.
++Call `spawn` separately from other tools. Supply only `question` and `sources` for each child; the runtime assigns IDs. Children start as dependencies become ready. You resume after all scheduled work finishes.
+ 
+ Example 1 — Key evidence is missing or findings conflict: assign a node to investigate the unresolved point, then inspect its result.
+ 
+-Call `spawn` with:
+-```json
+-{"nodes":[{"question":"According to the requirements of the original task \"<complete original task>\", B:S2 places apple 3 in garbagecan 1; D:S1 reports that it was taken. What do their recorded observations and action order establish about current possession, which interpretations are supported by the recorded chronology, and what uncertainty remains?","sources":["B","D"]}]}
+-```
+-
+-Example 2 — Explore different routes in private copies; a new ordinary node reads the evidence and executes real actions.
+-
+-Call `spawn` with:
+-```json
+-{"nodes":[{"question":"According to the requirements of the original task \"<complete original task>\", what does trying to search the available drawers for the required object with explore establish? Use only explore for this trial; record the branch ID, base real revision, commands, feedback, and remaining uncertainty.","sources":["B","C","D"]},{"question":"According to the requirements of the original task \"<complete original task>\", what does trying to search the available desks and shelves for the required object with explore establish? Use only explore for this trial; record the branch ID, base real revision, commands, feedback, and remaining uncertainty.","sources":["B","C","D"]},{"question":"According to the requirements of the original task \"<complete original task>\", what does trying to inspect the locations relevant to the goal appliance or destination with explore establish? Use only explore for this trial; record the branch ID, base real revision, commands, feedback, and remaining uncertainty. Then spawn a new ordinary execution node with all actual exploration node IDs in sources; let it read their records itself and decide which real actions to execute after observe.","sources":["B","C","D"]}]}
+-```
+-
+-Pass earlier conclusions as hypotheses to test, not as established premises or an expected answer. Compare the returned answers and evidence; agreement does not override contradictory environment evidence. Do not repeat a search merely because its result is uncertain; at most one follow-up stage addresses a concrete remaining gap, then answer from the available evidence.
+-
+-### Direct answer
+-
+-The household goal defines precise object, state, and destination conditions.
+-- Consider whether each condition in the household goal is satisfied, whether definite evidence refutes it, and whether your interpretation introduces assumptions absent from the question. Base your judgment on the evidence; do not make secondary inferences.
+-- Answer `original_task` only when evidence supports all conditions and relationships as stated, and you are confident.
+-- Do not relax conditions to fit partial matches or present unverified content as confirmed fact.
+-- Use the answer format required by `original_task`.
+-
+-If the budget prevents further work, preserve material uncertainty in the required answer format.
++```json
++{"nodes":[{"question":"According to the requirements of the original task \"i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars\", B:S1 cites a listing title mentioning Sensitive Skin, but D:S1 leaves that requirement unverified. Which original observations support or refute the requirement, and what uncertainty remains?","sources":["B","D"]}]}
++```
++
++Example 2 — Investigate different routes in private copies, then return the evidence for finalizer review.
++
++```json
++{"nodes":[{"question":"According to the requirements of the original task \"i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars\", what does trying to inspect candidate listing titles and prices with explore establish? Use only explore for this trial; record the branch ID, base real revision, commands, feedback, and remaining uncertainty.","sources":["B","C","D"]},{"question":"According to the requirements of the original task \"i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars\", what does trying to inspect candidate item options with explore establish? Use only explore for this trial; record the branch ID, base real revision, commands, feedback, and remaining uncertainty.","sources":["B","C","D"]},{"question":"According to the requirements of the original task \"i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars\", what does trying to inspect candidate descriptions and features with explore establish? Use only explore for this trial; record the branch ID, base real revision, commands, feedback, and remaining uncertainty. Return the evidence for finalizer review; private option selections do not transfer to the real environment.","sources":["B","C","D"]}]}
++```
++
++Pass earlier conclusions as hypotheses to test, not as established premises or an expected answer. Compare the returned answers and evidence; agreement does not override contradictory environment evidence. Do not repeat a search merely because its result is uncertain; at most one follow-up stage addresses a concrete remaining gap, then assess the available evidence and remaining uncertainty before purchase.
++
++### observe: inspect the current real state
++
++Read the latest public observation, recorded real actions, and current state_revision before deciding an action.
++
++```json
++{}
++```
++
++### act: execute the verified choice in the real environment
++
++Use the latest returned state_revision as expected_revision. Inspect each action's feedback before choosing the next command; a stale revision is rejected without execution. Private navigation and option selections do not transfer. 
++
++Only call search[...] on the initial search page; otherwise call click[Back to Search] first. Repeating the same search does not provide new information.
++
++For the shared 3 ounce bright citrus deodorant task, start from the real search page at revision 0 and inspect the returned feedback between these calls:
++
++```json
++{"command":"search[3 ounce bright citrus deodorant sensitive skin]","expected_revision":0}
++```
++
++```json
++{"command":"click[B078GWRC1J]","expected_revision":1}
++```
++
++```json
++{"command":"click[bright citrus]","expected_revision":2}
++```
++
++```json
++{"command":"click[3 ounce (pack of 1)]","expected_revision":3}
++```
++
++```json
++{"command":"click[Buy Now]","expected_revision":4}
++```
++
++### Complete the purchase
++
++When evidence supports every product, option, and price requirement and real feedback confirms the required selections, call act with click[Buy Now] as the final decision. A text answer or product recommendation does not complete the task. The purchase feedback ends the run; its actual score and won flag determine the result, with reward 1 meaning success.
++
+--- before/dag_adapted/core/runtime.py
++++ webshop/dag_adapted/core/runtime.py
+@@ -20,8 +20,8 @@
+ class BudgetExceeded(RuntimeError):
+     pass
+ 
+-ROOT_TASK = 'Identify the observed locations, goal conditions and action dependencies for original_task, then delegate focused investigation or execution questions. This initial phase organizes the work; do not complete the whole task here.'
+-TOOL_NOTE = 'Use observe for real public state, act for a revision-checked real command, and explore for a private trial (copy created automatically on first use).'
++ROOT_TASK = 'Identify the product requirements and missing evidence for original_task, then delegate focused private-copy investigation questions.'
++TOOL_NOTE = 'Ordinary nodes investigate with explore in private copies; only the finalizer uses observe and act in the real environment.'
+ 
+ 
+ def node_id_for_index(index):
+@@ -119,6 +119,7 @@
+         finalizer_handoffs = []
+         finalizer_turns = 0
+         finalizer_round = 0
++        execute.budget_nodes_remaining = lambda: max(0, max_nodes - len(nodes))
+         if checkpoint is not None:
+             if checkpoint['original_task'] != task:
+                 raise ValueError('Checkpoint task differs from current task')
+@@ -144,8 +145,6 @@
+                 f"into chunks of char lengths: {context_metadata['context_lengths']}."
+             )
+         worker_initialization = (WORKER_INIT_PROMPT.replace('{context_metadata}', metadata_text)
+-                                 .replace('{max_nodes}', str(max_nodes))
+-                                 .replace('{initial_child_budget}', str(max_nodes - 1))
+                                  .replace('{task_examples}', execute.task_examples))
+         finalizer_messages = None
+         env_names = {t['function']['name'] for t in env_tools}
+@@ -334,7 +333,7 @@
+                             event(event='question_answer', node=node_id, question=node['question'], answer=reply['content'], fallback=True)
+                         archive_current_node(node_id, node, messages)
+                     for turn in range(min(max_turns, worker_turn_limit)):
+-                        available = deepcopy(tools if not inspection_stopped else [t for t in tools if t['function']['name'] in
++                        available = deepcopy([t for t in tools if t['function']['name'] not in {'observe', 'act'}] if not inspection_stopped else [t for t in tools if t['function']['name'] in
+                             ({'spawn', 'yield'} if not node['question'] else {'yield'})])
+                         if node['question']:
+                             for tool in available:
+@@ -478,18 +477,17 @@
+                 event(event='scheduler_idle')
+             finalizer_round += 1
+             final_context = {'original_task': task, 'history': history('finalizer'),
++                             'environment': execute.public_state(),
+                              'finalizer_round': finalizer_round,
+-                             'finalizer_handoffs': deepcopy(finalizer_handoffs),
+-                             'remaining_node_budget': max_nodes - len(nodes)}
++                             'finalizer_handoffs': deepcopy(finalizer_handoffs)}
+             if finalizer_messages is None:
+                 finalizer_messages = [{'role': 'system', 'content': module.FINALIZER_PROMPT},
+                                       {'role': 'user', 'content': FINALIZER_INIT_PROMPT},
+                                       {'role': 'user', 'content': json.dumps(final_context)}]
+             else:
+-                final_context['remaining_model_calls'] = max_model_calls - model_calls
+                 finalizer_messages.append({'role': 'user', 'content': json.dumps(final_context)})
+             messages = finalizer_messages
+-            finalizer_tools = deepcopy([t for t in tools if t['function']['name'] in ('read_dag', 'spawn')])
++            finalizer_tools = deepcopy([t for t in tools if t['function']['name'] in ('read_dag', 'spawn', 'observe', 'act')])
+             for tool in finalizer_tools:
+                 if tool['function']['name'] == 'spawn':
+                     tool['function']['parameters']['properties'].pop('answer', None)
+@@ -507,17 +505,21 @@
+                 messages.append({'role': 'assistant', **reply})
+                 calls = reply.get('tool_calls') or []
+                 if not calls:
++                    if not execute.public_state().get('done', False):
++                        messages.append({'role': 'user', 'content': 'The real task has not ended. Verify missing evidence through read_dag or spawn, then use observe and act to complete the real purchase. A text answer does not complete this task.'})
++                        event(event='protocol_rejection', node='finalizer', reason='purchase_required')
++                        continue
+                     answer = reply.get('content')
+                     if not isinstance(answer, str) or not answer.strip(): raise ValueError('Empty finalizer answer')
+                     event(event='conclude', node='finalizer', round=finalizer_round, result=answer)
+                     return answer
+-                mixed_spawn = len(calls) != 1 and any(c['function']['name'] == 'spawn' for c in calls)
++                mixed_control = len(calls) != 1 and any(c['function']['name'] in ('spawn', 'act') for c in calls)
+                 for call in calls:
+                     name = call['function']['name']
+-                    if mixed_spawn:
++                    if mixed_control:
+                         result = {'error': 'Control actions must be called alone; no actions executed'}
+                     elif name not in {t['function']['name'] for t in finalizer_tools}:
+-                        result = {'error': 'Only the advertised tools are available; findings are read-only. If no tools remain, return the final answer.'}
++                        result = {'error': 'Only the advertised tools are available.'}
+                     else:
+                         try:
+                             args = parse_arguments(call)
+@@ -525,6 +527,8 @@
+                                 raise ValueError('Tool arguments must be a JSON object')
+                             if name == 'read_dag':
+                                 result = read_dag(args, archives, 'finalizer')
++                            elif name in env_names:
++                                result = execute.for_node('finalizer', name, args) if hasattr(execute, 'for_node') else execute(name, args)
+                             else:
+                                 if finalizer_turns >= max_turns:
+                                     raise ValueError('Finalizer review budget exhausted; cannot schedule work without a later review')
+@@ -542,10 +546,16 @@
+                                       arguments={'nodes': assigned}, request_arguments=deepcopy(args))
+                                 result = {'ended': True, 'created': frontier, 'nodes': assigned}
+                         except (TypeError, ValueError) as exc:
++                            if getattr(execute, 'fatal', None) is not None:
++                                raise
+                             result = {'error': str(exc)}
+                     output = {'observation_id': f'finalizer:{turn}:{call["id"]}', 'result': result}
+                     messages.append({'role': 'tool', 'tool_call_id': call['id'], 'content': json.dumps(output)})
+                     event(event='observation', node='finalizer', round=finalizer_round, tool=name, output=output)
++                    if name == 'act' and result.get('executed') and result.get('done'):
++                        answer = json.dumps(result, ensure_ascii=False)
++                        event(event='conclude', node='finalizer', round=finalizer_round, result=answer, termination='purchase')
++                        return answer
+                 if frontier:
+                     break
+             else:
+--- before/adapted/branch_support/exploration.py
++++ webshop/adapted/branch_support/exploration.py
+@@ -8,7 +8,7 @@
+ 
+ 
+ def initial_text(text):
+-    return '\n'.join(text.split('\n\n')[1:]) if '\n\n' in text else text
++    return text
+ 
+ 
+ class Exploration:
+@@ -36,6 +36,9 @@
+         if command is None:
+             return {'environment': 'exploration', 'authoritative': False,
+                     'executed': False, 'error': 'one_environment_command_required'}
++        if command == 'click[Buy Now]':
++            return {'environment': 'exploration', 'authoritative': False,
++                    'executed': False, 'error': 'private_purchase_forbidden'}
+         with self.lock:
+             node_lock = self.locks.setdefault(node, RLock())
+         # Different node environments never share this lock.
+@@ -128,90 +131,37 @@
+             branch['env'].close()
+ 
+ 
+-def _serve_alfworld(connection, cls, env_config, split, game):
+-    """ALFWorld/TextWorld parser globals are isolated per process, not per thread."""
+-    import contextlib
+-    import os
+-    env = None
+-    try:
+-        # Environment constructors print dataset progress; protocol travels via Pipe.
+-        with open(os.devnull, 'w') as quiet, contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet):
+-            factory = cls(deepcopy(env_config), train_eval=split)
+-            factory.game_files = [game]
+-            factory.num_games = 1
+-            env = factory.init_env(batch_size=1)
+-            connection.send(('ok', None))
+-            while True:
+-                name, arguments = connection.recv()
+-                if name == 'close':
+-                    break
+-                if name not in {'reset', 'step'}:
+-                    raise ValueError('Unknown environment operation')
+-                result = getattr(env, name)(*arguments)
+-                connection.send(('ok', result))
+-    except Exception as exc:
+-        import traceback
+-        connection.send(('error', type(exc).__name__ + ': ' + str(exc) + '\n' + traceback.format_exc()))
+-    finally:
+-        if env is not None:
+-            env.close()
+-        connection.close()
++class ProcessEnv:
++    """Batch interface over the existing WebShop environment; independent page state."""
++    def __init__(self, url, session):
++        import environment
++        environment.WEBSHOP_URL = url
++        self.env = environment.webshopEnv()
++        if type(session) is not int or session < 0:
++            raise ValueError('Expected a nonnegative WebShop instruction ID')
++        self.session = f'fixed_{session}'
++
++    def reset(self):
++        observation, _, _ = self.env.step(self.session, 'reset')
++        return [observation], {'won': [False]}
++
++    def step(self, actions):
++        if len(actions) != 1:
++            raise ValueError('Expected one WebShop action')
++        previous = deepcopy(self.env.sessions)
++        try:
++            observation, reward, done = self.env.step(self.session, actions[0])
++        except AssertionError:
++            self.env.sessions = previous
++            observation, reward, done = 'Invalid action!', 0.0, False
++        return [observation], [reward], [done], {'won': [done and reward == 1.0]}
++
++    def close(self):
++        self.env.sessions.clear()
+ 
+ 
+-class ProcessEnv:
+-    """One simulator per spawned process; no parser state shared across branches."""
+-    def __init__(self, cls, env_config, split, game):
+-        import multiprocessing
+-        context = multiprocessing.get_context('spawn')
+-        self.connection, child = context.Pipe()
+-        self.process = context.Process(target=_serve_alfworld,
+-            args=(child, cls, env_config, split, game))
+-        self.process.start()
+-        child.close()
+-        self.closed = False
+-        try:
+-            self.receive()
+-        except Exception:
+-            self.close()
+-            raise
+-
+-    def receive(self):
+-        if not self.connection.poll(90):
+-            raise TimeoutError('Exploration environment response timed out')
+-        status, value = self.connection.recv()
+-        if status != 'ok':
+-            raise RuntimeError(value)
+-        return value
+-
+-    def reset(self):
+-        self.connection.send(('reset', ()))
+-        return self.receive()
+-
+-    def step(self, actions):
+-        self.connection.send(('step', (actions,)))
+-        return self.receive()
+-
+-    def close(self):
+-        if self.closed:
+-            return
+-        self.closed = True
+-        try:
+-            if self.process.is_alive():
+-                self.connection.send(('close', ()))
+-                self.process.join(5)
+-                if self.process.is_alive():
+-                    self.process.terminate()
+-                    self.process.join(5)
+-        except (OSError, EOFError, BrokenPipeError):
+-            if self.process.is_alive():
+-                self.process.terminate()
+-                self.process.join(5)
+-        finally:
+-            self.connection.close()
+-
+-
+-def alfworld_factory(cls, env_config, split, game):
+-    """Independent single-game simulators; all branches use process isolation."""
++def webshop_factory(url, session):
++    """Copies use the same instruction ID with independent navigation state."""
+     def create():
+-        return ProcessEnv(cls, env_config, split, game)
++        return ProcessEnv(url, session)
+     return create
+--- before/adapted/branch_support/session.py
++++ webshop/adapted/branch_support/session.py
+@@ -13,7 +13,7 @@
+ 
+ def record_environment(output, env_config):
+     versions = {}
+-    for name in ('alfworld', 'textworld', 'jsonschema'):
++    for name in ('requests', 'beautifulsoup4', 'jsonschema'):
+         try:
+             versions[name] = importlib.metadata.version(name)
+         except importlib.metadata.PackageNotFoundError:
+@@ -130,7 +130,7 @@
+                        'real_state': world.public_state(), 'real_actions': world.records,
+                        'submitted_action_feedback': getattr(world, 'decision_feedback', []),
+                        'private_investigations': world.exploration.events,
+-                       'private_warning': 'authoritative=false observations never transfer possession or complete the real task'},
++                       'private_warning': 'authoritative=false observations never transfer selected options or complete the real purchase'},
+                       ensure_ascii=False)
+ 
+ 
+@@ -138,6 +138,7 @@
+                        exploration_factory=None):
+     world = World(env, initial, task_type, config, output, exploration_factory)
+     world.complete = client
++    client.world = world
+     strategy.world = world
+     trace, started = [], time.perf_counter()
+     world.decision_feedback = trace
+@@ -171,7 +172,7 @@
+             world.exploration.close()
+         except Exception as exc:
+             result['cleanup_error_type'] = type(exc).__name__
+-    result.update(success=world.won, real_environment_calls=world.calls,
++    result.update(success=world.won, score=world.score, real_environment_calls=world.calls,
+                   exploration_environment_calls=world.exploration_calls, replay_environment_calls=world.replay_calls,
+                   environment_calls=world.calls + world.exploration_calls + world.replay_calls,
+                   model_calls=client.count, analysis_calls=client.analysis_calls,
+--- before/adapted/branch_support/source_examples.py
++++ webshop/adapted/branch_support/source_examples.py
+@@ -1,36 +1,20 @@
+-"""Two source tasks, rendered as compact parallel exploration and real execution."""
++"""Shared source task, rendered as compact parallel exploration and real execution."""
+ import json
+ import re
+ from pathlib import Path
+ 
+ HERE = Path(__file__).resolve().parent
+ from common import PROMPTS
+-PREFIXES = {'pick_and_place': 'put', 'pick_clean_then_place': 'clean',
+-            'pick_heat_then_place': 'heat', 'pick_cool_then_place': 'cool',
+-            'look_at_obj': 'examine', 'pick_two_obj': 'puttwo'}
+-
+-# One-based source indices for a direct real route. heat_1 retains the fridge
+-# opening required by its later source feedback. Original source is preserved.
+-REAL_ROUTES = {
+-    'put_1': [9, 10, 11, 12], 'put_0': [2, 3, 4, 5, 6],
+-    'clean_1': [9, 10, 11, 12, 13, 14], 'clean_0': [3, 4, 5, 6, 7, 8],
+-    'heat_1': list(range(1, 9)), 'heat_0': [4, 5, 6, 7, 8, 9],
+-    'cool_1': list(range(14, 21)), 'cool_0': list(range(1, 6)),
+-    'examine_1': [7, 8, 9, 10, 11], 'examine_0': [9, 10, 13, 14],
+-    'puttwo_1': list(range(1, 9)), 'puttwo_0': list(range(5, 13))}
+-DESTINATIONS = {'put': 'sidetable 1', 'clean': 'sinkbasin 1',
+-                'heat': 'microwave 1', 'cool': 'fridge 1',
+-                'examine': 'dresser 1', 'puttwo': 'sofa 1'}
+-SPECIAL_DESTINATIONS = {'put_0': 'toilet 1', 'examine_0': 'sidetable 2', 'puttwo_0': 'dresser 1'}
++PREFIXES = {'webshop': 'webshop'}
+ 
+ 
+ def source_steps(raw):
+-    parts = re.split(r'^> ', raw, flags=re.M)
++    parts = re.split(r'^Action: ', raw, flags=re.M)
+     steps = []
+     for part in parts[1:]:
+         command, _, observation = part.partition('\n')
+-        if not command.startswith('think:'):
+-            steps.append((command.strip(), observation.strip()))
++        if not command.startswith('think['):
++            steps.append((command.strip(), re.sub(r'^Observation: ?', '', observation.strip())))
+     return parts[0].strip(), steps
+ 
+ 
+@@ -41,33 +25,25 @@
+ def demonstrations(task_type):
+     source = json.loads(PROMPTS.read_text(encoding='utf-8'))
+     result = []
+-    prefix = PREFIXES[task_type]
+-    for index in (1, 0):
+-        suffix = f'{prefix}_{index}'
+-        key = 'react_' + suffix
++    for index in (0,):
++        key = 'webshop_0'
+         initial, steps = source_steps(source[key])
+-        goal = initial.split('Your task is to: ', 1)[1].splitlines()[0]
+-        take = next(i for i, (command, _) in enumerate(steps) if command.startswith('take '))
+-        destination = SPECIAL_DESTINATIONS.get(suffix, DESTINATIONS[prefix])
+-        target = next(i for i, (command, _) in enumerate(steps) if command == 'go to ' + destination)
+-        destination_steps = [steps[target]]
+-        if target + 1 < len(steps) and steps[target + 1][0] == 'open ' + destination:
+-            destination_steps.append(steps[target + 1])
+-        object_name = re.sub(r' \d+$', '', steps[take][0].split(' from ', 1)[0][5:])
++        goal = initial.split('Instruction:', 1)[1].split('[Search]', 1)[0].strip()
++        listing_steps, item_steps = steps[:1], steps[:2]
+         def trial(pairs):
+             return [{**call('explore', command=command), 'returned_observation': observation}
+                     for command, observation in pairs]
+         real = [{**call('act', command=steps[i - 1][0], expected_revision=revision),
+                  'returned_observation': steps[i - 1][1]}
+-                for revision, i in enumerate(REAL_ROUTES[suffix])]
++                for revision, i in enumerate(range(1, len(steps) + 1))]
+         result.append({'key': key, 'initial_observation': initial, 'original_goal': goal,
+             'A': [call('read_dag'), call('spawn', nodes=[
+-                {'question': f'For the goal "{goal}", which route finds {object_name}? Investigate with explore only and report the observations?', 'sources': ['A']},
+-                {'question': f'For the goal "{goal}", what does exploring {destination} establish about the remaining goal steps? Use explore only, then spawn a new execution node with B and C as sources?', 'sources': ['A']}])],
+-            'B_private_copy': trial(steps[:take]) + [call('yield', answer=steps[take - 1][1])],
+-            'C_private_copy': trial(destination_steps) + [call('read_dag'), call('spawn',
+-                answer=destination_steps[-1][1], nodes=[{
+-                    'question': f'For the goal "{goal}", after reading B and C records and checking the real state, which real actions should you execute? Choose and execute them yourself; private-copy possession does not transfer?',
++                {'question': f'For the goal "{goal}", what do the search results establish about item titles and prices? Investigate with explore only and report the observations?', 'sources': ['A']},
++                {'question': f'For the goal "{goal}", what does inspecting the candidate item establish about its available options? Use explore only, then spawn a new execution node with B and C as sources?', 'sources': ['A']}])],
++            'B_private_copy': trial(listing_steps) + [call('yield', answer=listing_steps[-1][1])],
++            'C_private_copy': trial(item_steps) + [call('read_dag'), call('spawn',
++                answer=item_steps[-1][1], nodes=[{
++                    'question': f'For the goal "{goal}", after reading B and C records and checking the real state, which real actions should you execute? Choose and execute them yourself; private-copy option selections do not transfer?',
+                     'sources': ['B', 'C']}])],
+             'D_real_execution': [call('read_dag', node_ids=['B', 'C']), call('observe')] + real + [
+                 call('yield', answer='Real action feedback is recorded; task completion is determined by the real environment.')]})
+@@ -75,8 +51,4 @@
+ 
+ 
+ def task_examples(task_type):
+-    return ('Two same-type source tasks rendered for this DAG. Each list entry is a separate tool turn; '
+-            'B and C explore concurrently in private copies from real revision 0. C spawns D; D reads both records and acts in the real environment. '
+-            'This is an authored protocol demonstration, not an actual parallel-run log. '
+-            'Action feedback is taken from the source demonstrations; no won flags are invented.\n'
+-            + json.dumps(demonstrations(task_type), ensure_ascii=False, separators=(',', ':')))
++    return json.dumps(demonstrations(task_type), ensure_ascii=False, separators=(',', ':'))
+--- before/adapted/branch_support/world.py
++++ webshop/adapted/branch_support/world.py
+@@ -10,6 +10,7 @@
+         self.env, self.config, self.output = env, config, Path(output)
+         self.observation, self.revision, self.owner = observation, 0, None
+         self.won, self.done, self.calls = False, False, 0
++        self.score = 0.0
+         self.records, self.last_seen, self.lock = [], {}, RLock()
+         self.task_examples = None  # Native-method prompts are supplied by the strategy.
+         self.initial_observation = observation
+@@ -22,7 +23,7 @@
+         if not isinstance(command, str) or not command.strip() or '\n' in command or command.startswith('think:'):
+             return None
+         import re
+-        return re.sub(r' (?:in|on) ', ' in/on ', command) if command.startswith('put ') else command
++        return command.strip() if re.fullmatch(r'(?:search|click)\[[^\r\n]+\]', command.strip()) else None
+ 
+     def reserve_exploration(self, counter):
+         with self.lock:
+@@ -35,7 +36,7 @@
+         with self.lock:
+             return {'environment': 'real', 'authoritative': True,
+                     'state_revision': self.revision, 'execution_owner': self.owner,
+-                    'latest_observation': self.observation, 'won': self.won, 'done': self.done}
++                    'latest_observation': self.observation, 'won': self.won, 'done': self.done, 'score': self.score}
+ 
+     def for_node(self, node, name, args):
+         with self.lock:
+@@ -75,6 +76,7 @@
+                 obs, reward, done, info = self.env.step([command])
+                 self.revision += 1
+                 self.observation, self.won, self.done = obs[0], bool(info['won'][0]), bool(done[0])
++                self.score = float(reward[0]) if self.done else 0.0
+                 record = {'environment': 'real', 'authoritative': True,
+                           'node': node, 'command': command, 'state_revision': self.revision,
+                           'observation': self.observation, 'reward': reward[0], 'won': self.won, 'done': self.done}
+--- before/adapted/branch_support/__init__.py
++++ webshop/adapted/branch_support/__init__.py
+@@ -1 +1 @@
+-"""RLM/Compiler-only ALFWorld branch support; no DAG graph controller is imported."""
++"""RLM/Compiler-only WebShop branch support; no DAG graph controller is imported."""
